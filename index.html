@@ -107,6 +107,9 @@ label>input,label>select,.ro{font-size:13.5px;color:var(--ink)}
 .authbox{width:min(420px,100%);background:var(--panel);border:1px solid var(--line);border-top:4px solid var(--brand2);border-radius:12px;padding:22px;display:flex;flex-direction:column;gap:12px}
 .authbox .brandc{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center}
 #acct{font-size:12px;color:var(--ink2);display:flex;flex-direction:column;gap:6px;word-break:break-all}#acct b{color:var(--ink)}
+#topuser{position:fixed;top:10px;right:14px;z-index:40;display:flex;align-items:center;gap:8px;font:inherit;font-size:13px;font-weight:500;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:99px;padding:6px 14px 6px 8px;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.12)}#topuser:hover{border-color:var(--brand2)}
+#topuser i{font-style:normal;width:24px;height:24px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;font-size:12px}
+@media print{#topuser{display:none!important}}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:9px 16px;border-radius:8px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9}
 #toast.on{opacity:1}
 @media (max-width:860px){.app{grid-template-columns:1fr}.side{position:static;height:auto;flex-direction:column;border-right:0;border-bottom:1px solid var(--line)}.nav{flex-direction:row;overflow-x:auto}.nav a{white-space:nowrap}.side-foot{margin-top:0}}
@@ -125,6 +128,7 @@ label>input,label>select,.ro{font-size:13.5px;color:var(--ink)}
  </aside>
  <main id="main"><p class="muted">Loading the simulator...</p></main>
 </div>
+<button id="topuser" type="button" aria-label="Sign in"></button>
 <div id="auth" style="display:none"></div>
 <div id="toast" role="status"></div>
 <datalist id="dl-icd"></datalist><datalist id="dl-cpt"></datalist><datalist id="dl-cdt"></datalist>
@@ -1272,7 +1276,7 @@ function pushCloud(){
 window.onSaved=()=>{if(!fbUser)return;clearTimeout(cloudT);cloudT=setTimeout(pushCloud,2500)};
 window.addEventListener('pagehide',()=>{if(fbUser&&cloudT){clearTimeout(cloudT);pushCloud()}});
 function renderAcct(){
- const el=$('#acct');if(!fbUser){el.innerHTML='';return}
+ topChip();const el=$('#acct');if(!fbUser){el.innerHTML='';return}
  el.innerHTML='<div><b>'+esc(fbUser.displayName||'Trainee')+'</b><br>'+esc(fbUser.email)+'</div>'+(fbUser.emailVerified?'':'<div class="alert warn" style="margin:0">Verify your email. Check your inbox.<div class="row" style="margin-top:6px"><button class="btn sm" id="acct-resend" type="button">Resend</button><button class="btn sm" id="acct-ok" type="button">I verified</button></div></div>')+'<button class="btn sm" id="acct-out" type="button">Sign out</button>';
 }
 function onUser(u){
@@ -1319,10 +1323,30 @@ function instrCsv(){
 }
 document.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(!t)return;if(t.dataset.a==='instrcsv')instrCsv();if(t.dataset.a==='instrreload'){instrRows=null;render()}});
 
+/* ===== Top-right sign-in button and first-visit popup ===== */
+function topChip(){
+ const el=$('#topuser');if(!el)return;
+ if(fbUser){const n=fbUser.displayName||fbUser.email||'?';el.innerHTML='<i>'+esc(n.trim().charAt(0).toUpperCase())+'</i>'+esc(n.split(' ')[0]);el.title='Account';el.dataset.m='acct'}
+ else{el.innerHTML='<i>👤</i>Sign in';el.title='Sign in';el.dataset.m='in'}
+}
+function accountPopup(){
+ const el=$('#auth');el.style.display='grid';
+ if(fbUser){el.innerHTML='<div class="authbox"><div class="brandc"><h2>'+esc(fbUser.displayName||'Trainee')+'</h2><span class="muted small">'+esc(fbUser.email)+'</span></div><button class="btn" id="acct-out" type="button">Sign out</button><button class="btn pri" type="button" id="pop-close">Close</button></div>';return}
+ el.innerHTML='<div class="authbox"><div class="brandc"><img class="logo big" src="logo.jpg" alt="Ibn Sina Academy logo"><h2>Sign in</h2><span class="muted small">Sign in with your email and password</span></div>'+
+ '<label>Email<input type="email" disabled placeholder="name@example.com"></label><label>Password<input type="password" disabled placeholder="Password"></label>'+
+ '<div class="alert warn" style="margin:0">Sign-in is not turned on for this site yet. The academy administrator needs to finish the Firebase setup. Until then your progress is saved in this browser only.<div class="ar">تسجيل الدخول لسه مش متفعل على الموقع. لازم المسؤولة تكمل إعداد Firebase. لحد ما يحصل ده تقدمك بيتحفظ في المتصفح ده بس.</div></div>'+
+ '<button class="btn pri" type="button" id="pop-close">Continue without signing in</button></div>';
+}
+document.addEventListener('click',e=>{
+ if(e.target.closest('#topuser')){if(AUTH_ON&&!fbUser)return;accountPopup()}
+ if(e.target.id==='pop-close'){$('#auth').style.display='none';try{sessionStorage.setItem('ibs-popup','1')}catch(x){}}
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!AUTH_ON)$('#auth').style.display='none'});
+
 /* ===== Boot ===== */
 const hot=window.claude&&window.claude.hot;
 if(hot&&hot.snapshot)hot.snapshot(()=>S);
 if(AUTH_ON)bootAuth();
-else if(hot&&hot.ready)hot.ready(d=>start(d));else start({});
+else{topChip();const go=d=>{start(d);let seen=false;try{seen=sessionStorage.getItem('ibs-popup')==='1'}catch(x){}if(!seen)accountPopup()};if(hot&&hot.ready)hot.ready(go);else go({})}
 </script>
 </body></html>
