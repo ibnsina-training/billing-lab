@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ibn Sina billing lab</title>
-<meta name="claude:search" content="A hands-on medical billing simulator for trainees. Work fifteen fictional patient cases through the full revenue cycle: eligibility check, claim entry with ICD-10 and CPT codes, scrubber, payer response, payment posting and denial follow-up, with an automatic score. Resembles a practice management and billing system used in US clinics.">
+<meta name="claude:search" content="A hands-on medical billing simulator for trainees. Work twenty-three fictional patient cases, including dental, secondary insurance and appeal letters through the full revenue cycle: eligibility check, claim entry with ICD-10 and CPT codes, scrubber, payer response, payment posting and denial follow-up, with an automatic score. Resembles a practice management and billing system used in US clinics.">
 <link rel="icon" href="logo.jpg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,6 +17,7 @@
 html,body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.5 var(--fb)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
+<script src="firebase-config.js"></script>
 </head>
 <body>
 <style>
@@ -94,15 +95,29 @@ label>input,label>select,.ro{font-size:13.5px;color:var(--ink)}
 .opt.correct{border-color:var(--good);background:var(--good-bg)}.opt.correct .mk{background:var(--good);border-color:var(--good);color:#fff}
 .opt.wrong{border-color:var(--bad);background:var(--bad-bg)}.opt.wrong .mk{background:var(--bad);border-color:var(--bad);color:#fff}.opt.dim{opacity:.55}
 .seg{display:flex;border:1px solid var(--line);border-radius:99px;overflow:hidden}.seg button{font:inherit;border:0;background:transparent;color:var(--ink2);padding:6px 14px;cursor:pointer}.seg button.on{background:var(--accent);color:var(--on-accent)}
+
+#examtimer{position:sticky;top:0;z-index:30;background:var(--accent);color:var(--on-accent);padding:8px 16px;gap:16px;align-items:center;justify-content:center;font-size:13px}#examtimer.low{background:var(--bad);color:#fff}#examtimer a{color:inherit;font-weight:600}
+.cert{max-width:860px;margin:0 auto;background:#fff;color:#161a3a;border:3px double #2b3190;border-radius:6px;padding:40px 36px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:6px}
+.cert h1{font-size:34px;color:#2b3190;margin:6px 0}.cert-k{letter-spacing:.2em;text-transform:uppercase;font-size:12px;color:#f15a24;font-weight:600}.cert p{margin:4px 0;font-size:15px}
+.cert-n{font-size:32px;font-weight:600;border-bottom:2px solid #f15a24;padding:2px 28px;margin:6px 0}.cert-g{margin:10px 0;display:grid;justify-items:center}.cert-g span{font-size:54px;font-weight:600;color:#2b3190;line-height:1}.cert-g small{text-transform:uppercase;letter-spacing:.1em;color:#555b7c}
+.cert-f{margin-top:18px;font-size:11.5px;color:#555b7c;max-width:520px}
+@media print{@page{size:landscape;margin:12mm}.side,.noprint,#toast,#examtimer,.pgh{display:none!important}.app{display:block}main{padding:0;max-width:none}html,body{background:#fff}}
+
+#auth{position:fixed;inset:0;z-index:50;background:var(--paper);overflow:auto;display:grid;place-items:center;padding:16px}
+.authbox{width:min(420px,100%);background:var(--panel);border:1px solid var(--line);border-top:4px solid var(--brand2);border-radius:12px;padding:22px;display:flex;flex-direction:column;gap:12px}
+.authbox .brandc{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center}
+#acct{font-size:12px;color:var(--ink2);display:flex;flex-direction:column;gap:6px;word-break:break-all}#acct b{color:var(--ink)}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:9px 16px;border-radius:8px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9}
 #toast.on{opacity:1}
 @media (max-width:860px){.app{grid-template-columns:1fr}.side{position:static;height:auto;flex-direction:column;border-right:0;border-bottom:1px solid var(--line)}.nav{flex-direction:row;overflow-x:auto}.nav a{white-space:nowrap}.side-foot{margin-top:0}}
 </style>
+<div id="examtimer" style="display:none"></div>
 <div class="app">
  <aside class="side">
   <div class="brand"><img class="logo" src="logo.jpg" alt="Ibn Sina Academy logo"><div><b>Ibn Sina Academy</b><span>Medical Billing Lab</span></div></div>
   <nav class="nav" id="nav"></nav>
   <div class="side-foot">
+   <div id="acct"></div>
    <label>Payer-rule alerts in the scrubber
     <select id="advsel"><option value="auto">Auto (beginner cases only)</option><option value="on">Always on</option><option value="off">Off (real-world mode)</option></select></label>
    <span>All patients, payers and fees are fictional, made for training.</span>
@@ -110,8 +125,9 @@ label>input,label>select,.ro{font-size:13.5px;color:var(--ink)}
  </aside>
  <main id="main"><p class="muted">Loading the simulator...</p></main>
 </div>
+<div id="auth" style="display:none"></div>
 <div id="toast" role="status"></div>
-<datalist id="dl-icd"></datalist><datalist id="dl-cpt"></datalist>
+<datalist id="dl-icd"></datalist><datalist id="dl-cpt"></datalist><datalist id="dl-cdt"></datalist>
 <script>
 'use strict';
 /* ===== Helpers ===== */
@@ -127,14 +143,15 @@ const addDays=(s,n)=>{const d=parseD(s);d.setDate(d.getDate()+n);return fmtD(d)}
 const daysBetween=(a,b)=>Math.round((parseD(b)-parseD(a))/86400000);
 const clone=o=>JSON.parse(JSON.stringify(o));
 const KEY='ibs-billing-lab-v1';
-let S,CASES=[];
+let S,CASES=[],EXM=false,KEYUSER='';
+const curKey=()=>KEY+(KEYUSER?':'+KEYUSER:'');
 
 /* ===== State ===== */
-function fresh(){return {v:1,anchor:fmtD(new Date()),adv:'auto',name:'',cases:{},drills:{mode:'practice',station:'elig',idx:{elig:0,charge:0,submit:0,denial:0},answers:{},answered:{}}}}
-function normalize(s){s.cases=s.cases||{};s.adv=s.adv||'auto';s.drills=s.drills||fresh().drills;s.name=s.name||'';return s}
-function cs(id){return S.cases[id]||(S.cases[id]={read:false,elig:{},insIdx:null,regOK:false,draft:null,correcting:false,subs:[],postTries:{},actTries:0,actOK:0,score:null})}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
-function loadLocal(){try{const j=localStorage.getItem(KEY);return j?JSON.parse(j):null}catch(e){return null}}
+function fresh(){return {v:1,anchor:fmtD(new Date()),adv:'auto',name:'',exam:null,exams:[],cases:{},drills:{mode:'practice',station:'elig',idx:{elig:0,charge:0,submit:0,denial:0},answers:{},answered:{}}}}
+function normalize(s){s.cases=s.cases||{};s.adv=s.adv||'auto';s.drills=s.drills||fresh().drills;s.name=s.name||'';s.exams=s.exams||[];s.exam=s.exam||null;return s}
+function cs(id){const st=EXM&&S.exam?S.exam.cases:S.cases;return st[id]||(st[id]={read:false,elig:{},insIdx:null,regOK:false,draft:null,correcting:false,subs:[],postTries:{},actTries:0,actOK:0,score:null,sec:null,appealOK:false})}
+function save(){if(S)S.updated=Date.now();try{localStorage.setItem(curKey(),JSON.stringify(S))}catch(e){}try{if(window.onSaved)window.onSaved()}catch(e){}}
+function loadLocal(){try{const j=localStorage.getItem(curKey());return j?JSON.parse(j):null}catch(e){return null}}
 
 /* ===== Claim helpers ===== */
 const covActive=(ins,dos)=>dos>=ins.eff&&(!ins.term||dos<=ins.term);
@@ -143,19 +160,22 @@ const chg=cl=>r2(cl.lines.reduce((a,l)=>a+lineCharge(l),0));
 const ptrCodes=(cl,l)=>l.ptr.map((b,i)=>b?cl.dx[i]:null).filter(Boolean);
 const lineMods=l=>[l.m1,l.m2].filter(Boolean);
 function newDraft(C,c){return {insIdx:c.insIdx,dos:'',prov:'',dx:['','','',''],lines:[blankLine()],auth:'',freq:'1',icn:''}}
-function blankLine(){return {cpt:'',m1:'',m2:'',ptr:[false,false,false,false],units:1}}
+function blankLine(){return {cpt:'',m1:'',m2:'',ptr:[false,false,false,false],units:1,tooth:'',surf:''}}
+const normSurf=x=>[...new Set(String(x||'').toUpperCase().replace(/[^A-Z]/g,'').split(''))].sort().join('');
+const SUM=C=>C.cob?8:7;
+const isDentalClaim=C=>!!(C&&C.dental);
 
 /* ===== Scrubber ===== */
-function advOn(C){return S.adv==='on'||(S.adv==='auto'&&C.level==='Beginner')}
+function advOn(C){if(EXM)return false;return S.adv==='on'||(S.adv==='auto'&&C.level==='Beginner')}
 function scrub(C,c,cl,adv){
  const E=[],W=[];const add=(a,m,ar)=>a.push({m,ar});
- const ins=C.ins[cl.insIdx];
+ const ins=C.ins[cl.insIdx],dental=isDentalClaim(C);
  if(!ins)add(E,'No insurance selected on the claim.','اختار التأمين اللي هتبعت له الـ claim.');
  if(!cl.dos||!/^\d{4}-\d{2}-\d{2}$/.test(cl.dos))add(E,'Date of service is missing.','تاريخ الخدمة ناقص.');
  else if(cl.dos>S.anchor)add(E,'Date of service is in the future.','تاريخ الخدمة في المستقبل.');
  if(!cl.prov)add(E,'Rendering provider is missing.','اختار مقدم الخدمة (rendering provider).');
  const dxs=cl.dx.filter(Boolean);
- if(!dxs.length)add(E,'At least one diagnosis is required.','لازم تشخيص واحد على الأقل.');
+ if(!dxs.length&&!dental)add(E,'At least one diagnosis is required.','لازم تشخيص واحد على الأقل.');
  dxs.forEach(code=>{
   if(ICD_TRUNC[code])add(E,'Diagnosis '+code+' is not billable: '+ICD_TRUNC[code]+'.','الكود ده مش كامل، محتاج specificity أعلى (حرف أو رقم زيادة).');
   else if(!ICD[code])add(E,'Diagnosis '+code+' is not a valid ICD-10-CM code.','كود التشخيص مش صحيح.');
@@ -166,7 +186,19 @@ function scrub(C,c,cl,adv){
   if(!l.cpt)add(E,n+'CPT/HCPCS code is missing.','كود الخدمة ناقص.');
   else if(!CPT[l.cpt])add(E,n+l.cpt+' is not in the training fee schedule.','الكود مش موجود في الـ fee schedule بتاع التدريب.');
   if(!(l.units>=1))add(E,n+'units must be 1 or more.','الـ units لازم 1 أو أكتر.');
-  if(!ptrCodes(cl,l).length)add(E,n+'no diagnosis pointer selected.','اربط الخدمة بتشخيص واحد على الأقل (diagnosis pointer).');
+  if(!dental&&!ptrCodes(cl,l).length)add(E,n+'no diagnosis pointer selected.','اربط الخدمة بتشخيص واحد على الأقل (diagnosis pointer).');
+  const def=CPT[l.cpt];
+  if(def){
+   if(dental&&def.t!=='dent')add(E,n+l.cpt+' is not a dental (CDT) code. This is a dental claim.','ده كود طبي. الـ claim ده أسنان ولازم تستخدم أكواد CDT (بتبدأ بحرف D).');
+   if(!dental&&def.t==='dent')add(E,n+l.cpt+' is a dental (CDT) code and cannot go on a medical claim.','ده كود أسنان ومينفعش على claim طبي.');
+   if(dental&&def.t==='dent'){
+    const tt=String(l.tooth||'').trim(),sf=normSurf(l.surf);
+    if(def.tooth&&!tt)add(E,n+'tooth number is required for '+l.cpt+'.','الكود ده محتاج رقم السن (tooth number).');
+    if(tt&&!(/^\d{1,2}$/.test(tt)&&+tt>=1&&+tt<=32))add(E,n+'tooth number must be 1 to 32.','رقم السن لازم يكون من 1 لـ 32.');
+    if(def.surf&&!sf)add(E,n+'tooth surfaces are required for '+l.cpt+'.','الكود ده محتاج حروف الأسطح (مثلًا MO).');
+    if(sf&&/[^MODBLIF]/.test(sf))add(E,n+'surface letters must be M, O, D, B, L, I or F.','حروف الأسطح لازم تكون من M O D B L I F.');
+   }
+  }
  });
  if(adv&&ins&&!E.length){
   const pay=PAYERS[ins.payer];
@@ -180,11 +212,16 @@ function scrub(C,c,cl,adv){
    if(def.lat&&!mods.some(m=>['RT','LT','50'].includes(m)))add(W,n+'this procedure needs a side modifier (RT, LT or 50).','الإجراء ده محتاج modifier للجانب (RT أو LT أو 50).');
    if(pay.auth.includes(l.cpt)&&!(cl.auth||'').trim())add(W,n+pay.name+' requires prior authorization for '+l.cpt+'. No auth number entered.','الـ payer ده بيطلب authorization والرقم مش مكتوب.');
    if(def.need&&!ptrCodes(cl,l).some(code=>def.need.some(p=>code.startsWith(p))))add(W,n+'linked diagnosis does not support medical necessity. The payer expects '+NEEDTXT[l.cpt]+'.','التشخيص المربوط مش بيدعم الضرورة الطبية للخدمة.');
+   if(def.t==='dent'){
+    if(def.surf&&normSurf(l.surf).length!==def.surf)add(W,n+l.cpt+' is a '+def.surf+'-surface filling but '+normSurf(l.surf).length+' surface(s) are listed.','عدد الأسطح مش مطابق للكود.');
+    if(freqHit(ins,def,l.cpt,cl.dos))add(W,n+pay.name+' limits '+l.cpt+' to once per '+def.freq+' months. The last one was paid on '+ins.hist[l.cpt]+'.','الخدمة دي عدّت حد التكرار في الخطة.');
+   }
   });
  }
  return {E,W};
 }
 
+function freqHit(ins,def,cpt,dos){return !!(def.freq&&ins.hist&&ins.hist[cpt]&&daysBetween(ins.hist[cpt],dos)<def.freq*30)}
 /* ===== Payer adjudication ===== */
 function adjudicate(C,c,sub){
  const cl=sub.claim,ins=C.ins[cl.insIdx],pay=PAYERS[ins.payer];
@@ -193,14 +230,16 @@ function adjudicate(C,c,sub){
  const age=daysBetween(cl.dos,S.anchor);
  const lines=cl.lines.map((l,i)=>{
   const def=CPT[l.cpt],mods=lineMods(l),dx=ptrCodes(cl,l);
-  const L={i,cpt:l.cpt,mods,units:l.units,charge:lineCharge(l),dx,deny:null};
+  const L={i,cpt:l.cpt,mods,units:l.units,charge:lineCharge(l),dx,deny:null,tooth:String(l.tooth||'').trim(),surf:normSurf(l.surf)};
   const dup=cl.freq!=='7'&&prior.some(p=>p.claim.dos===cl.dos&&p.claim.lines.some(x=>x.cpt===l.cpt));
   if(!covActive(ins,cl.dos))L.deny='CO-27';
   else if(age>pay.tf)L.deny='CO-29';
   else if(dup)L.deny='CO-18';
+  else if(freqHit(ins,def,l.cpt,cl.dos))L.deny='CO-119';
   else if(pay.auth.includes(l.cpt)&&!(cl.auth||'').trim())L.deny='CO-197';
   else if(def.lat&&!mods.some(m=>['RT','LT','50'].includes(m)))L.deny='CO-4';
   else if(def.t==='em'&&(hasMinor||hasPrev)&&!mods.includes('25'))L.deny='CO-97';
+  else if(def.surf&&normSurf(l.surf).length!==def.surf)L.deny='CO-16';
   else if(def.need&&!dx.some(code=>def.need.some(p=>code.startsWith(p))))L.deny='CO-50';
   return L;
  });
@@ -211,6 +250,7 @@ function adjudicate(C,c,sub){
   const A=r2(L.charge*pay.factor);L.allowed=A;L.co45=r2(L.charge-A);
   let rem=A;
   if(t==='prev'||t==='vacc'){L.paid=A;return}
+  if(t==='dent'){const cls=CPT[L.cpt].cls;if(cls==='prev'){L.paid=A;return}L.pr1=Math.min(rem,dedRem);dedRem=r2(dedRem-L.pr1);rem=r2(rem-L.pr1);L.pr2=r2(rem*pay.dent[cls]/100);rem=r2(rem-L.pr2);L.paid=rem;return}
   if(!copayUsed&&(t==='em'||t==='proc')){L.pr3=Math.min(ins.copay,rem);copayUsed=true;rem=r2(rem-L.pr3)}
   L.pr1=Math.min(rem,dedRem);dedRem=r2(dedRem-L.pr1);rem=r2(rem-L.pr1);
   L.pr2=r2(rem*ins.coins/100);rem=r2(rem-L.pr2);L.paid=rem;
@@ -227,7 +267,7 @@ function deniedLines(sub){return sub.era?sub.era.lines.filter(L=>L.deny):[]}
 function expectedAction(C,sub,L){
  switch(L.deny){
   case 'CO-27':return C.ins.some((x,i)=>i!==sub.claim.insIdx&&covActive(x,sub.claim.dos))?'corrected':'transfer';
-  case 'CO-29':return 'writeoff';
+  case 'CO-29':case 'CO-119':return 'writeoff';
   case 'CO-197':return C.exp.auth?'corrected':'appeal';
   default:return 'corrected';
  }
@@ -243,37 +283,45 @@ function stageOf(C,c){
  if(!last.era)return 4;
  if(!last.posted)return 5;
  if(deniedLines(last).length&&!last.resolved)return 6;
- return 7;
+ if(C.cob&&!(c.sec&&c.sec.posted))return 7;
+ return SUM(C);
 }
-function lineText(l){return l.cpt+(l.mods.length?'-'+l.mods.join('-'):'')+' x'+l.units+' → '+(l.dx.join(', ')||'no dx')}
+function lineText(l){return l.cpt+(l.mods.length?'-'+l.mods.join('-'):'')+' x'+l.units+(l.tooth?' tooth '+l.tooth+(l.surf?' ('+l.surf+')':''):'')+(l.dx&&l.dx.length?' → '+l.dx.join(', '):(l.tooth!==undefined?'':' → no dx'))}
 
 /* ===== Scoring ===== */
-function normLine(cl,l){return {cpt:l.cpt,mods:lineMods(l).sort(),units:+l.units,dx:ptrCodes(cl,l)}}
+function normLine(cl,l){return {cpt:l.cpt,mods:lineMods(l).sort(),units:+l.units,dx:ptrCodes(cl,l),tooth:String(l.tooth||'').trim(),surf:normSurf(l.surf)}}
 function lineMatches(e,l){
  if(e.cpt!==l.cpt||e.units!==l.units)return false;
  if(e.mods.slice().sort().join()!==l.mods.join())return false;
+ if(String(e.tooth||'')!==(l.tooth||'')||normSurf(e.surf)!==(l.surf||''))return false;
  const opt=e.opt||[];
  return e.dx.every(x=>l.dx.includes(x))&&l.dx.every(x=>e.dx.includes(x)||opt.includes(x));
 }
+function secScore(c){const s=c.sec;if(!s||!s.posted)return 0;return Math.max(3,9-3*((s.tries||1)-1))+Math.max(2,8-3*((s.postTries||1)-1))}
 function computeScore(C,c){
  const first=c.subs[0],coded=c.subs.find(s=>s.ch==='accepted')||first,cl=coded.claim,x=C.exp;
  const got=cl.lines.map(l=>normLine(cl,l));const used=new Set();let hit=0;
  x.lines.forEach(e=>{const k=got.findIndex((g,i)=>!used.has(i)&&lineMatches(e,g));if(k>=0){used.add(k);hit++}});
  const L=hit/Math.max(x.lines.length,got.length);
  const have=cl.dx.filter(Boolean),all=new Set([...have,...x.dx]);
- const D=[...all].filter(k=>have.includes(k)&&x.dx.includes(k)).length/all.size;
+ const D=all.size?[...all].filter(k=>have.includes(k)&&x.dx.includes(k)).length/all.size:1;
  let coding=50*(0.7*L+0.3*D);
  if(x.auth&&(cl.auth||'').trim().toUpperCase()!==x.auth)coding*=0.85;
  if(cl.dos!==C.dos)coding*=0.8;
  const billedOK=cl.insIdx===x.ins;
  const ins=billedOK?(c.elig[x.ins]?10:6):0;
  let firstPass=0;
- if(first.ch==='accepted'){const codes=first.era?deniedLines(first).map(L=>L.deny):[];firstPass=codes.every(k=>x.denials.includes(k))?10:3}
+ if(first.ch==='accepted'&&first.era){const codes=deniedLines(first).map(L=>L.deny);firstPass=codes.every(k=>x.denials.includes(k))?10:3}
  const posted=c.subs.filter(s=>s.posted);
  const post=posted.length?posted.reduce((a,s)=>a+Math.max(4,20-6*((c.postTries[s.n]||1)-1)),0)/posted.length:0;
- const den=c.actTries?10*c.actOK/c.actTries:10;
- const b={ins:Math.round(ins),coding:Math.round(coding),first:firstPass,post:Math.round(post),den:Math.round(den)};
- b.total=b.ins+b.coding+b.first+b.post+b.den;
+ const acc=c.actTries?c.actOK/c.actTries:1,st=stageOf(C,c);
+ const letters=c.subs.filter(s=>s.appeal).map(s=>s.appeal.score);
+ let den=letters.length?10*(0.6*acc+0.4*Math.max(...letters)):10*acc;
+ if(st<6)den=0;else if(st===6)den=c.actTries?5*acc:0;
+ let b={ins:Math.round(ins),coding:Math.round(coding),first:firstPass,post:Math.round(post),den:Math.round(den)};
+ b.max={ins:10,coding:50,first:10,post:20,den:10};
+ if(C.cob){const k=.83;b={ins:Math.round(b.ins*k),coding:Math.round(b.coding*k),first:Math.round(b.first*k),post:Math.round(b.post*k),den:Math.round(b.den*k),sec:secScore(c)};b.max={ins:8,coding:42,first:8,post:17,den:8,sec:17}}
+ b.total=Object.keys(b.max).reduce((a,k)=>a+b[k],0);
  return b;
 }
 
@@ -282,18 +330,92 @@ function fin(C,c){
  const subs=c.subs.filter(s=>s.ch==='accepted');if(!subs.length)return null;
  const last=subs[subs.length-1],billed=chg(last.claim),age=daysBetween(C.dos,S.anchor);
  if(!last.era||!last.posted)return {billed,paid:0,co45:0,pr:0,out:billed,wo:0,age};
+ const sp=C.cob&&c.sec&&c.sec.posted?c.sec.era.paid:0;
  const t=last.era.tot;let pr=t.pr,out=0,wo=0;
  deniedLines(last).forEach(L=>{const a=last.acts&&last.acts[L.i];
   if(last.resolved&&a&&a.act==='writeoff')wo+=L.denied;
   else if(last.resolved&&a&&a.act==='transfer')pr+=L.denied;
   else out+=L.denied;});
- return {billed,paid:t.paid,co45:t.co45,pr:r2(pr),out:r2(out),wo:r2(wo),age};
+ return {billed,paid:r2(t.paid+sp),co45:t.co45,pr:r2(pr-sp),out:r2(out),wo:r2(wo),age};
+}
+
+
+/* ===== Secondary insurance (COB) ===== */
+function cobCalc(C,c,idx){
+ const sub=c.subs[c.subs.length-1],t=sub.era.tot,pay2=PAYERS[C.ins[idx].payer];
+ const base=r2(t.billed-t.denied),allowed2=r2(base*pay2.factor),would=Math.max(0,r2(allowed2-t.paid)),paid=r2(Math.min(t.pr,would));
+ return {sub,t,pay2,base,allowed2,would,paid,remain:r2(t.pr-paid)};
+}
+function submitSecondary(C,c,idx,paid1,pr1){
+ const s=c.sec||(c.sec={idx:null,tries:0,subm:false,era:null,posted:false,postTries:0});
+ const sub=c.subs[c.subs.length-1],t=sub.era.tot;s.tries++;
+ const errs=[];
+ if(idx==null||isNaN(idx))errs.push(['Choose the insurance you are billing as secondary.','اختار التأمين اللي هتبعت له كـ secondary.']);
+ else if(idx===sub.claim.insIdx)errs.push(['That is the primary payer that already processed the claim. Choose the other coverage.','ده الـ primary اللي دفع بالفعل. اختار التأمين التاني.']);
+ if(!(Math.abs(paid1-t.paid)<0.005))errs.push(['The amount paid by the primary does not match the primary ERA.','المبلغ اللي الـ primary دفعه مش مطابق للـ ERA بتاعه.']);
+ if(!(Math.abs(pr1-t.pr)<0.005))errs.push(['The patient responsibility from the primary does not match the primary ERA (PR-1 + PR-2 + PR-3).','مسؤولية المريض مش مطابقة للـ ERA (PR-1 + PR-2 + PR-3).']);
+ if(errs.length)return errs;
+ s.idx=idx;s.subm=true;return [];
+}
+function receiveSecondary(C,c){
+ const s=c.sec,r=cobCalc(C,c,s.idx);
+ s.era={payer:PAYERS[C.ins[s.idx].payer].name,primaryPaid:r.t.paid,pr1:r.t.pr,base:r.base,allowed:r.allowed2,would:r.would,paid:r.paid,remain:r.remain,check:'EFT-'+(870000+C.id*97)};
+}
+
+/* ===== Appeal letter ===== */
+const MONTHS=['january','february','march','april','may','june','july','august','september','october','november','december'];
+function dateForms(iso){const [y,m,d]=iso.split('-').map(Number);const mm=MONTHS[m-1];return [iso,pad(m)+'/'+pad(d)+'/'+y,m+'/'+d+'/'+y,mm+' '+d+', '+y,mm+' '+d+' '+y,d+' '+mm+' '+y,pad(d)+'/'+pad(m)+'/'+y]}
+const APPEAL_RX={'CO-197':/co-?197|authori[sz]ation|pre-?cert/,'CO-50':/co-?50|medical(ly)? necess/,'CO-29':/co-?29|timely filing/,'CO-119':/co-?119|frequency|limit/};
+function gradeAppeal(C,sub,text){
+ const t=String(text||''),lc=t.toLowerCase(),words=t.trim().split(/\s+/).filter(Boolean).length;
+ const dl=deniedLines(sub).filter(L=>sub.acts[L.i]&&sub.acts[L.i].act==='appeal');
+ const codes=[...new Set(dl.map(L=>L.deny))];
+ const pay=PAYERS[C.ins[sub.claim.insIdx].payer],last=C.pt.name.split(' ').slice(-1)[0].toLowerCase();
+ const items=[
+  ['Patient name or ID',lc.includes(last)||lc.includes(C.pt.id.toLowerCase()),'اكتب اسم المريض أو رقمه ('+C.pt.id+') عشان الـ payer يعرف مين هو.'],
+  ['Claim number (ICN)',lc.includes(sub.icn.toLowerCase()),'اكتب رقم الـ claim (ICN) من الـ ERA.'],
+  ['Date of service',dateForms(C.dos).some(f=>lc.includes(f)),'اكتب تاريخ الخدمة بالظبط.'],
+  ['Denial reason named',codes.some(k=>(APPEAL_RX[k]||new RegExp(k.toLowerCase())).test(lc)),'اذكر كود الرفض أو سببه بالاسم (مثلًا CO-197 أو authorization).'],
+  ['Reason the denial should be reversed',/(medical(ly)? necess|emergen|urgent|clinical|infection|abscess|swelling|severe|pain|conservative|retro)/.test(lc),'اشرح ليه الرفض غلط: ضرورة طبية، أو حالة طوارئ، أو إن الـ auth مكنش ينفع ياخد وقت.'],
+  ['Supporting documents listed',/(enclos|attach|supporting document|clinical notes|chart notes|medical records|x-?ray|operative report|documentation)/.test(lc),'اذكر المستندات المرفقة: الملاحظات الطبية، الأشعة، أي إثبات.'],
+  ['Clear request to the payer',/(request|reprocess|reconsider|overturn|reverse the denial|re-?review)/.test(lc),'اطلب بوضوح من الـ payer يعيد المراجعة أو يعيد معالجة الـ claim.'],
+  ['Addressed to the payer and closed politely',lc.includes(pay.name.toLowerCase().split(' ')[0])&&/(sincerely|regards|respectfully|thank you)/.test(lc),'ابدأ بخطاب للـ payer باسمه (مثلًا '+pay.name+') واختم بـ Sincerely واسمك.']
+ ].map(x=>({k:x[0],ok:!!x[1],ar:x[2]}));
+ const hit=items.filter(i=>i.ok).length;
+ return {items,hit,score:hit/items.length,words,pass:hit>=6&&words>=40};
+}
+function appealTemplate(){
+ return '[Date]\n\n[Payer name and department that handles appeals]\n\nSubject line: [short summary of the claim you are writing about]\n\nDear Reviewer,\n\n[Paragraph 1: who the patient is, the claim number and the date of service]\n\n[Paragraph 2: what the payer decided and why that decision is wrong]\n\n[Paragraph 3: the proof you are sending with this letter]\n\n[Paragraph 4: what you want the payer to do]\n\n[Closing word]\n[Your name and title]\n[Practice name]';
+}
+
+/* ===== Exam mode ===== */
+const EXAM_MIN=60,EXAM_N=4;
+function gradeOf(p){return p>=90?'A':p>=80?'B':p>=70?'C':'F'}
+function pickExamCases(){
+ const pick=arr=>arr[Math.floor(Math.random()*arr.length)];
+ const by=l=>CASES.filter(x=>x.level===l);
+ const ids=[];
+ ['Beginner','Intermediate','Advanced'].forEach(l=>ids.push(pick(by(l)).id));
+ const rest=CASES.filter(x=>!ids.includes(x.id));ids.push(pick(rest).id);
+ for(let i=ids.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[ids[i],ids[j]]=[ids[j],ids[i]]}
+ return ids;
+}
+function newExam(name){return {id:'EX'+Date.now().toString(36).toUpperCase(),name,start:Date.now(),dur:EXAM_MIN*60000,ids:pickExamCases(),cases:{},status:'run',result:null}}
+function examLeft(){return S.exam?Math.max(0,S.exam.start+S.exam.dur-Date.now()):0}
+function examFinish(auto){
+ const E=S.exam;if(!E||E.status!=='run')return null;
+ const cases=E.ids.map(id=>{const C=CASES.find(x=>x.id===id),c=E.cases[id];const sc=c&&c.subs.length?computeScore(C,c):{total:0};return {id,title:C.title,level:C.level,total:sc.total,done:!!(c&&stageOf(C,c)===SUM(C))}});
+ const pct=Math.round(cases.reduce((a,x)=>a+x.total,0)/cases.length);
+ const end=Math.min(Date.now(),E.start+E.dur),grade=gradeOf(pct);
+ E.result={id:E.id,name:E.name,date:fmtD(new Date(end)),end,used:end-E.start,pct,grade,pass:grade!=='F',auto:!!auto,cases};
+ E.status='done';S.exams.push(E.result);return E.result;
 }
 /* ===== Reference data (all payers, patients and fees are fictional) ===== */
 const PAYERS={
  pharos:{name:'Pharos PPO',id:'PH001',factor:.72,tf:90,auth:[],type:'Commercial PPO'},
  cedar:{name:'Cedar HMO',id:'CD204',factor:.62,tf:120,auth:['20610'],type:'Commercial HMO'},
- fedcare:{name:'FedCare Senior',id:'FC900',factor:.55,tf:365,auth:[],type:'Senior health plan'}
+ fedcare:{name:'FedCare Senior',id:'FC900',factor:.55,tf:365,auth:[],type:'Senior health plan'},
+ lotus:{name:'Lotus Dental PPO',id:'LD330',factor:.70,tf:180,auth:['D2740','D3310'],type:'Dental PPO',dent:{prev:0,basic:20,major:50}}
 };
 const CPT={
  '99213':{d:'Office visit, established patient, low MDM',fee:110,t:'em'},
@@ -310,7 +432,20 @@ const CPT={
  'J3301':{d:'Triamcinolone acetonide, per 10 mg',fee:6,t:'drug',need:['M17','M25.5','M19','M16']},
  '90686':{d:'Influenza vaccine, quadrivalent, preservative free, IM',fee:28,t:'vacc'},
  '90471':{d:'Immunization administration, first vaccine',fee:30,t:'vacc'},
- '81003':{d:'Urinalysis, automated, without microscopy',fee:12,t:'lab'}
+ '81003':{d:'Urinalysis, automated, without microscopy',fee:12,t:'lab'},
+ 'D0120':{d:'Periodic oral evaluation, established patient',fee:55,t:'dent',cls:'prev'},
+ 'D0140':{d:'Limited oral evaluation, problem focused',fee:70,t:'dent',cls:'prev'},
+ 'D0150':{d:'Comprehensive oral evaluation, new or established patient',fee:85,t:'dent',cls:'prev'},
+ 'D0220':{d:'Intraoral periapical x-ray, first image',fee:30,t:'dent',cls:'prev'},
+ 'D0274':{d:'Bitewing x-rays, four images',fee:70,t:'dent',cls:'prev',freq:12},
+ 'D1110':{d:'Prophylaxis (cleaning), adult',fee:105,t:'dent',cls:'prev'},
+ 'D1206':{d:'Topical fluoride varnish',fee:40,t:'dent',cls:'prev'},
+ 'D2391':{d:'Resin composite filling, 1 surface, back tooth',fee:190,t:'dent',cls:'basic',tooth:true,surf:1},
+ 'D2392':{d:'Resin composite filling, 2 surfaces, back tooth',fee:240,t:'dent',cls:'basic',tooth:true,surf:2},
+ 'D2393':{d:'Resin composite filling, 3 surfaces, back tooth',fee:290,t:'dent',cls:'basic',tooth:true,surf:3},
+ 'D7140':{d:'Extraction, erupted tooth or exposed root',fee:190,t:'dent',cls:'basic',tooth:true},
+ 'D2740':{d:'Crown, porcelain or ceramic',fee:1150,t:'dent',cls:'major',tooth:true},
+ 'D3310':{d:'Root canal treatment, front tooth',fee:700,t:'dent',cls:'major',tooth:true}
 };
 const NEEDTXT={'83036':'a diabetes-related diagnosis','93000':'chest pain, hypertension, heart disease or arrhythmia','17110':'warts or related skin lesions','20610':'joint pain or arthritis','J3301':'joint pain or arthritis'};
 const ICD={
@@ -323,7 +458,7 @@ const ICD={
 };
 const ICD_TRUNC={'M54.5':'it needs a 5th character (M54.50, M54.51 or M54.59)'};
 const MODS=[['','none'],['25','25 Separate E/M same day'],['59','59 Distinct procedural service'],['RT','RT Right side'],['LT','LT Left side'],['50','50 Bilateral']];
-const PROV=[{id:'p1',n:'Layla Hassan, MD'},{id:'p2',n:'James Porter, MD'},{id:'p3',n:'Nadia Farouk, NP'}];
+const PROV=[{id:'p1',n:'Layla Hassan, MD'},{id:'p2',n:'James Porter, MD'},{id:'p3',n:'Nadia Farouk, NP'},{id:'p4',n:'Samir Naguib, DDS'}];
 const CARC={
  'CO-27':{t:'Expenses incurred after coverage terminated',ar:'التأمين كان منتهي في تاريخ الزيارة. اتأكد من الـ eligibility قبل الزيارة. لو فيه تأمين تاني فعّال ابعت له، ولو مفيش حوّل الرصيد للمريض.'},
  'CO-29':{t:'The time limit for filing has expired',ar:'عدّت مهلة الـ timely filing. من غير إثبات إنك بعتّ الـ claim في الميعاد الـ payer مش هيدفع. الكود CO معناه مسؤولية مقدم الخدمة، فمينفعش تحاسب المريض ويتعمل write-off.'},
@@ -332,6 +467,8 @@ const CARC={
  'CO-97':{t:'Benefit included in the payment for another service already adjudicated',ar:'الخدمة اتعتبرت جزء من خدمة تانية في نفس اليوم (bundling). الـ E/M المنفصل مع إجراء أو زيارة وقائية لازم ياخد modifier 25.'},
  'CO-4':{t:'Procedure code inconsistent with modifier, or a required modifier is missing',ar:'فيه modifier ناقص أو غلط. حقن المفاصل الكبيرة (20610) لازم يتحدد فيه الجانب RT أو LT.'},
  'CO-197':{t:'Precertification/authorization absent',ar:'مفيش رقم authorization على الـ claim. لو الـ auth موجود في الملف حطه وابعت corrected claim.'},
+ 'CO-16':{t:'Claim/service lacks information or has submission/billing error',ar:'فيه معلومة ناقصة أو غلط في الـ claim. في الأسنان: عدد الأسطح (surfaces) لازم يطابق الكود، D2391 سطح واحد، D2392 سطحين، D2393 تلاتة. صحح وابعت corrected claim.'},
+ 'CO-119':{t:'Benefit maximum or frequency limit for this period has been reached',ar:'الخدمة دي ليها حد تكرار في الخطة (مثلًا البيتوينج مرة كل 12 شهر) والحد اتستهلك. الكود CO معناه مسؤولية مقدم الخدمة، فبيتعمل write-off ومينفعش تحاسب المريض.'},
  'CO-45':{t:'Charge exceeds fee schedule / contracted rate',ar:'الفرق بين السعر اللي إنت كتبته والسعر المتفق عليه مع الـ payer. ده adjustment تعاقدي بيتشال من الحساب.'},
  'PR-1':{t:'Deductible amount',ar:'جزء من الـ deductible على المريض.'},
  'PR-2':{t:'Coinsurance amount',ar:'نسبة الـ coinsurance على المريض.'},
@@ -451,6 +588,62 @@ function buildCases(){
   exp:{ins:0,dx:['M17.11'],lines:[{cpt:'20610',mods:['RT'],units:1,dx:['M17.11']},{cpt:'J3301',mods:[],units:2,dx:['M17.11']}],auth:null,denials:['CO-197']},
   hint:'الملاحظة بتقول مفيش authorization اتطلب. اتأكد في الـ eligibility من الإجراءات اللي بتحتاج auth، وبعدين شوف هتعمل إيه لما الـ payer يرفض.',
   lesson:'مفيش رقم auth تحطه، فالـ payer هيرفض 20610 بـ CO-197. الإجراء الصح appeal مع طلب retro-authorization. والأهم الوقاية: راجع شرط الـ auth في الـ eligibility قبل الإجراء.'}
+ ,{id:16,level:'Beginner',title:'Dental checkup and cleaning',dental:true,dosOff:10,prov:'p4',
+  pt:pt('PT-1016','Karim Anwar',32,'02-19','M','(555) 010-8801','27 Willow Dr, Columbus, OH'),
+  ins:[I({payer:'lotus',member:'LD-220541',group:'G-3300',copay:0,ded:50,dedRem:50,coins:0,hist:{D0274:D(450)}})],
+  note:[['Visit type','Established dental patient · routine recall visit'],['Chief complaint','No complaints. Six-month checkup.'],['Findings','No new decay. Mild plaque and tartar. Gums healthy.'],['Services today','Periodic oral exam. Adult cleaning (prophylaxis). Four bitewing x-rays taken.'],['Plan','Routine home care. Recall in 6 months.'],['Provider','Samir Naguib, DDS']],
+  exp:{ins:0,dx:[],lines:[{cpt:'D0120',mods:[],units:1,dx:[]},{cpt:'D1110',mods:[],units:1,dx:[]},{cpt:'D0274',mods:[],units:1,dx:[]}],auth:null,denials:[]},
+  hint:'ده claim أسنان، فاستخدم أكواد CDT (بتبدأ بحرف D). الفحص الدوري، التنضيف، وأشعة البيتوينج الأربعة. مفيش رقم سن في الخدمات دي.',
+  lesson:'الخدمات الوقائية (exam وتنضيف وأشعة) أكوادها D0120 و D1110 و D0274 ومش محتاجة tooth number. الخطة بتغطيها 100% من غير deductible، فالمريض مش بيدفع حاجة.'},
+ {id:17,level:'Intermediate',title:'Filling on a back tooth',dental:true,dosOff:9,prov:'p4',
+  pt:pt('PT-1017','Rana Mostafa',28,'07-08','F','(555) 010-8812','403 Aspen Way, Dayton, OH'),
+  ins:[I({payer:'lotus',member:'LD-338812',group:'G-3300',copay:0,ded:50,dedRem:50,coins:0})],
+  note:[['Visit type','Established dental patient · problem visit'],['Chief complaint','Sensitivity to cold on the upper left.'],['Findings','Decay on the mesial and occlusal surfaces of tooth #14 (upper left first molar).'],['Services today','Limited, problem-focused oral evaluation. Tooth #14 prepared and restored with tooth-colored composite resin on the mesial and occlusal surfaces.'],['Plan','Recheck at the next routine visit.'],['Provider','Samir Naguib, DDS']],
+  exp:{ins:0,dx:[],lines:[{cpt:'D0140',mods:[],units:1,dx:[]},{cpt:'D2392',mods:[],units:1,dx:[],tooth:'14',surf:'MO'}],auth:null,denials:[]},
+  hint:'الحشو على سطحين (mesial و occlusal)، وده بيحدد الكود. لازم تكتب رقم السن والحروف بتاعة الأسطح (M و O).',
+  lesson:'عدد الأسطح هو اللي بيحدد كود الحشو: سطح واحد D2391، سطحين D2392، تلاتة D2393. وكل حشو لازم tooth number وحروف الأسطح. الحشو من الخدمات الـ basic: deductible الأول وبعدين المريض بيدفع 20%.'},
+ {id:18,level:'Advanced',title:'Crown with prior authorization',dental:true,dosOff:14,prov:'p4',
+  pt:pt('PT-1018','Youssef Gamal',51,'10-05','M','(555) 010-8823','66 Elm Court, Akron, OH'),
+  ins:[I({payer:'lotus',member:'LD-501190',group:'G-4410',copay:0,ded:50,dedRem:0,coins:0})],
+  note:[['Visit type','Established dental patient · treatment visit'],['Chief complaint','Cracked lower right molar, pain when chewing.'],['Findings','Fractured cusp on tooth #30 (lower right first molar). Large old filling.'],['Services today','Tooth #30 prepared and a porcelain/ceramic crown placed.'],['Authorization','Prior authorization DA-55120 was approved by the plan before the visit.'],['Provider','Samir Naguib, DDS']],
+  exp:{ins:0,dx:[],lines:[{cpt:'D2740',mods:[],units:1,dx:[],tooth:'30',surf:''}],auth:'DA-55120',denials:[]},
+  hint:'الكراون من الخدمات الـ major والخطة بتطلب authorization له. الرقم مكتوب في الملاحظة. مش هتحتاج حروف أسطح، بس رقم السن.',
+  lesson:'D2740 كراون على السن 30، ولازم رقم الـ auth (DA-55120) على الـ claim وإلا يحصل CO-197. الـ major بيتغطى 50% بعد الـ deductible، فالمريض عليه النص.'},
+ {id:19,level:'Intermediate',title:'Bitewings over the frequency limit',dental:true,dosOff:11,prov:'p4',
+  pt:pt('PT-1019','Heba Salem',40,'12-02','F','(555) 010-8834','812 Oak Hill Rd, Toledo, OH'),
+  ins:[I({payer:'lotus',member:'LD-672045',group:'G-3300',copay:0,ded:50,dedRem:0,coins:0,hist:{D0274:D(160)}})],
+  note:[['Visit type','Established dental patient · recall visit'],['Chief complaint','Checkup. Mentions some food getting stuck between back teeth.'],['Services today','Periodic oral exam. Four bitewing x-rays taken to look for decay between the teeth.'],['Findings','No decay found.'],['Provider','Samir Naguib, DDS'],['Billing note','Bill every service that was performed.']],
+  exp:{ins:0,dx:[],lines:[{cpt:'D0120',mods:[],units:1,dx:[]},{cpt:'D0274',mods:[],units:1,dx:[]}],auth:null,denials:['CO-119']},
+  hint:'بص على الـ eligibility: فيه حد تكرار للأشعة. ابعت كل الخدمات اللي اتعملت، وبعدين شوف الـ payer هيرد إزاي.',
+  lesson:'البيتوينج D0274 ليها حد مرة كل 12 شهر والمريضة عملتها من 5 شهور، فالـ payer رفضها بـ CO-119. ده تعاقدي (CO) فالـ write-off على العيادة ومنحاسبش المريضة. الوقاية إنك تفحص تاريخ الأشعة قبل ما تتعمل.'},
+ {id:20,level:'Intermediate',title:'Secondary insurance: working patient over 65',cob:true,dosOff:13,prov:'p1',
+  pt:pt('PT-1020','Harold Reyes',66,'01-27','M','(555) 010-9901','5 Lakeview Ter, Columbus, OH'),
+  ins:[I({payer:'fedcare',member:'FC-902211',group:'SR-100',copay:0,ded:200,dedRem:0,coins:20}),I({payer:'pharos',member:'PH-905577',group:'G-2210',copay:25,ded:1000,dedRem:0,coins:20})],
+  note:[['Visit type','Established patient · office visit · POS 11'],['Registration note','Mr. Reyes still works full time and is the policyholder of the Pharos PPO employer plan. He also has FedCare Senior because of his age. The practice has the FedCare card on top in his file.'],['Chief complaint','Follow-up of diabetes and blood pressure.'],['Assessment','Type 2 diabetes without complications. Essential hypertension. Both stable but medications adjusted.'],['Provider statement','Moderate-complexity medical decision making.']],
+  exp:{ins:1,sec:0,dx:['E11.9','I10'],lines:[{cpt:'99214',mods:[],units:1,dx:['E11.9','I10']}],auth:null,denials:[]},
+  hint:'مين الـ primary؟ المريض لسه شغال، والتأمين من الشغل بيتحسب الأول. بعد ما الـ primary يدفع، هتبعت الـ claim للتأمين التاني.',
+  lesson:'لما المريض لسه شغال، تأمين الشغل (Pharos) هو الـ primary والتأمين العمري (FedCare) هو الـ secondary. الـ secondary بيدفع بحد أقصى مسؤولية المريض بعد الـ primary، ومش بيزيد عن الفرق بين الـ allowed amount بتاعه وما دفعه الـ primary.'},
+ {id:21,level:'Intermediate',title:'Child covered by both parents',cob:true,dosOff:7,prov:'p3',
+  pt:pt('PT-1021','Noah Bennett',9,'05-20','M','(555) 010-9912','240 Birch Lane, Dayton, OH'),
+  ins:[I({payer:'cedar',member:'CD-710344',group:'G-7781',copay:30,ded:500,dedRem:0,coins:10}),I({payer:'pharos',member:'PH-710981',group:'G-2210',copay:25,ded:500,dedRem:0,coins:20})],
+  note:[['Visit type','Established patient · office visit · POS 11'],['Registration note','Noah is covered by both parents. Cedar HMO is through his mother, Aisha Bennett, born September 3. Pharos PPO is through his father, Daniel Bennett, born April 12. The parents are married.'],['Chief complaint','Sore throat and fever for 2 days.'],['Assessment','Acute pharyngitis.'],['Plan','Rest, fluids, recheck if not improving in 3 days.'],['Provider statement','Low-complexity medical decision making.']],
+  exp:{ins:1,sec:0,dx:['J02.9'],lines:[{cpt:'99213',mods:[],units:1,dx:['J02.9']}],auth:null,denials:[]},
+  hint:'لما الطفل عليه تأمينين من الأب والأم، بنطبق قاعدة تاريخ الميلاد (birthday rule): الـ primary هو تأمين اللي عيد ميلاده بييجي أول في السنة (الشهر واليوم بس، مش السنة).',
+  lesson:'قاعدة الـ birthday rule: الأب مواليد 12 أبريل والأم 3 سبتمبر، فتأمين الأب (Pharos) هو الـ primary وتأمين الأم (Cedar) هو الـ secondary. بنقارن الشهر واليوم بس ومش مهم مين الأكبر سنًا.'},
+ {id:22,level:'Advanced',title:'New patient with ECG, two plans',cob:true,dosOff:18,prov:'p2',
+  pt:pt('PT-1022','Rania Mahfouz',53,'04-16','F','(555) 010-9923','90 Sycamore Blvd, Cleveland, OH'),
+  ins:[I({payer:'pharos',member:'PH-823004',group:'G-2210',copay:25,ded:1000,dedRem:0,coins:20}),I({payer:'cedar',member:'CD-823661',group:'G-7781',copay:30,ded:500,dedRem:200,coins:10})],
+  note:[['Visit type','NEW patient (first visit to this practice) · office visit · POS 11'],['Registration note','Mrs. Mahfouz has Cedar HMO through her own employer (she is the subscriber). Pharos PPO is her husband\'s plan and she is listed as his dependent.'],['Chief complaint','Chest discomfort on exertion for 2 weeks.'],['Services today','Evaluation and management. A 12-lead electrocardiogram was done in the office with interpretation: normal sinus rhythm.'],['Assessment','Chest pain, unspecified. Plan stress test referral.'],['Provider statement','Low-complexity medical decision making.']],
+  exp:{ins:1,sec:0,dx:['R07.9'],lines:[{cpt:'99203',mods:[],units:1,dx:['R07.9']},{cpt:'93000',mods:[],units:1,dx:['R07.9']}],auth:null,denials:[]},
+  hint:'المريضة هي الـ subscriber على تأمين شغلها، وزوجها هو اللي عليه Pharos. تأمين الشخص نفسه بيتحسب الأول. وبعدين لاحظ الـ deductible الباقي.',
+  lesson:'تأمين المريض نفسه (كـ subscriber) هو الـ primary، وتأمينه كـ dependent على زوجها هو الـ secondary. الـ secondary بيدفع لحد الـ allowed amount بتاعه، فلما بيكون أعلى من الـ primary بيغطي كل مسؤولية المريض.'},
+ {id:23,level:'Advanced',title:'Emergency root canal without authorization',dental:true,dosOff:17,prov:'p4',
+  pt:pt('PT-1023','Tamer Ashour',45,'08-21','M','(555) 010-9934','31 Poplar St, Cincinnati, OH'),
+  ins:[I({payer:'lotus',member:'LD-914402',group:'G-4410',copay:0,ded:50,dedRem:0,coins:0})],
+  note:[['Visit type','Emergency dental visit on a Saturday'],['Chief complaint','Severe tooth pain and facial swelling, not sleeping for two nights.'],['Findings','Abscess at tooth #8 (upper right central incisor). Infection spreading.'],['Services today','Limited, problem-focused oral evaluation. Emergency root canal treatment started and completed on tooth #8.'],['Authorization','None. The plan\'s authorization line was closed and the patient could not wait. No auth number exists.'],['Provider','Samir Naguib, DDS']],
+  exp:{ins:0,dx:[],lines:[{cpt:'D0140',mods:[],units:1,dx:[]},{cpt:'D3310',mods:[],units:1,dx:[],tooth:'8',surf:''}],auth:null,denials:['CO-197']},
+  hint:'الخطة بتطلب auth للـ root canal ومفيش رقم. ابعت الـ claim زي ما هو. لما يترفض، اختار الإجراء المناسب لحالة طوارئ وانت عندك مستندات طبية.',
+  lesson:'مفيش auth لأنها حالة طوارئ، فالـ payer هيرفض D3310 بـ CO-197. مش هينفع corrected claim لأن مفيش رقم تحطه. الصح appeal بخطاب يشرح الطوارئ والضرورة الطبية ومعاه الملاحظات الطبية والأشعة.'}
  ];
  CASES.forEach(C=>{C.dos=D(C.dosOff);});
 }
@@ -528,7 +721,9 @@ const EX={
  ]
 };
 /* ===== UI state ===== */
-const NAV=[['dashboard','Dashboard'],['worklist','Cases'],['drills','Quick drills'],['claims','Claims'],['payments','Payments'],['denials','Denials'],['patients','Patients'],['reference','Reference']];
+const NAV0=[['dashboard','Dashboard'],['worklist','Cases'],['drills','Quick drills'],['exam','Final exam'],['claims','Claims'],['payments','Payments'],['denials','Denials'],['patients','Patients'],['reference','Reference']];
+let IS_INSTR=false,examArm=false,secFb=[],secPostFb='',examTick=null;
+const NAV=()=>NAV0.concat(IS_INSTR?[['instructor','Instructor']]:[]);
 let cur=null,sv=null,refTab='cpt',formClaim=null,formEdit=false,scrubOut={},hintOn={},toastT,resetArm=false,postFb='',actFb={};
 const caseOf=id=>CASES.find(x=>x.id===id);
 const provName=id=>(PROV.find(p=>p.id===id)||{}).n||'';
@@ -538,7 +733,7 @@ function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clea
 function caseStatus(C){
  const c=S.cases[C.id];if(!c||!c.read)return {t:'Not started',k:'',st:0};
  const st=stageOf(C,c);
- if(st===7){if(!c.score){c.score=computeScore(C,c);save()}return {t:'Completed, '+c.score.total+'/100',k:'good',st}}
+ if(st===SUM(C)){if(!c.score){c.score=computeScore(C,c);save()}return {t:'Completed, '+c.score.total+'/100',k:'good',st}}
  return {t:'In progress, step '+st,k:'info',st};
 }
 function subStatus(sub){
@@ -549,17 +744,34 @@ function subStatus(sub){
 }
 
 /* ===== Router ===== */
-function parseHash(){const h=(location.hash||'#dashboard').slice(1);if(h.startsWith('case-'))return ['case',+h.slice(5)];return [h,null]}
+function parseHash(){const h=(location.hash||'#dashboard').slice(1);if(h.startsWith('case-'))return ['case',+h.slice(5)];if(h.startsWith('x-'))return ['xcase',+h.slice(2)];if(h.startsWith('cert-'))return ['cert',h.slice(5)];return [h,null]}
+const caseBase=()=>EXM?'#x-':'#case-';
 function render(){
- const [v,arg]=parseHash();cur=v==='case'?arg:null;formEdit=false;
- $$('#nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===(v==='case'?'worklist':v)));
+ const [v,arg]=parseHash();
+ if(S.exam&&S.exam.status==='run'&&examLeft()<=0){examFinish(true);save()}
+ const running=S.exam&&S.exam.status==='run';
+ if(running&&!['exam','xcase','reference','cert'].includes(v)){location.hash='#exam';return}
+ if(v==='instructor'&&!IS_INSTR){location.hash='#dashboard';return}
+ EXM=v==='xcase';cur=(v==='case'||v==='xcase')?arg:null;formEdit=false;
+ $$('#nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===(v==='case'?'worklist':v==='xcase'?'exam':v==='cert'?'exam':v)));
+ tickExam();
  let html;
  try{
-  const views={dashboard:vDash,worklist:vWork,drills:vDrills,claims:vClaims,payments:vPayments,denials:vDenials,patients:vPatients,reference:vRef};
-  html=v==='case'?vCase(arg):(views[v]||vDash)();
+  const views={dashboard:vDash,worklist:vWork,drills:vDrills,exam:vExam,claims:vClaims,payments:vPayments,denials:vDenials,patients:vPatients,reference:vRef,instructor:vInstr,cert:()=>vCert(arg)};
+  html=(v==='case'||v==='xcase')?vCase(arg):(views[v]||vDash)();
  }catch(e){console.error(e);html='<div class="card"><b>Something went wrong while drawing this page.</b><pre class="mono">'+esc(e.stack||e)+'</pre></div>'}
  $('#main').innerHTML=html;
  if(cur)afterCase();
+}
+function fmtClock(ms){const t=Math.ceil(ms/1000),h=Math.floor(t/3600),m=Math.floor(t%3600/60),sec=t%60;return (h?h+':'+pad(m):m)+':'+pad(sec)}
+function tickExam(){
+ const el=$('#examtimer');if(!el)return;
+ const run=S&&S.exam&&S.exam.status==='run';
+ if(!run){el.style.display='none';return}
+ const left=examLeft();
+ if(left<=0){examFinish(true);save();el.style.display='none';toast('Time is up. Your exam was submitted.');location.hash='#exam';render();return}
+ el.style.display='flex';el.className=left<600000?'low':'';
+ el.innerHTML='<span>Final exam in progress</span><b class="mono">'+fmtClock(left)+' left</b><a href="#exam">Open exam</a>';
 }
 function afterCase(){
  if(formEdit||formClaim){refreshDerived();const o=scrubOut[cur];if(o&&$('#scrubout'))$('#scrubout').innerHTML=scrubHTML(o,advOn(caseOf(cur)))}
@@ -575,49 +787,54 @@ function vDash(){
  let billed=0,paid=0,pr=0,out=0,wo=0,done=0,tot=0,fp=0;const aging=[0,0,0,0,0];
  CASES.forEach(C=>{const c=S.cases[C.id];if(!c)return;const f=fin(C,c);
   if(f){billed+=f.billed;paid+=f.paid;pr+=f.pr;out+=f.out;wo+=f.wo;aging[f.age<=30?0:f.age<=60?1:f.age<=90?2:f.age<=120?3:4]+=f.out}
-  if(c.read&&stageOf(C,c)===7){done++;if(!c.score)c.score=computeScore(C,c);tot+=c.score.total;if(c.score.first===10)fp++}});
+  if(c.read&&stageOf(C,c)===SUM(C)){done++;if(!c.score)c.score=computeScore(C,c);tot+=c.score.total;if(c.score.first===10)fp++}});
  const ds=drillStats(),mx=Math.max(1,...aging),lab=['0-30 days','31-60','61-90','91-120','120+'];
  const K=(a,b)=>'<div class="kpi"><small>'+a+'</small><b>'+b+'</b></div>';
  return '<div class="pgh" style="align-items:center"><div class="row" style="gap:16px"><img class="logo big" src="logo.jpg" alt="Ibn Sina Academy logo"><div><h2>Ibn Sina Medical Billing Lab</h2><p>Hands-on training across the full medical billing cycle</p></div></div></div>'+
  '<div class="card row"><label style="flex:1;min-width:220px">Trainee name<input id="f-name" value="'+esc(S.name)+'" placeholder="Type your name"></label><button class="btn pri" data-a="copy">Copy my results</button><button class="btn" data-a="resetall">'+(resetArm?'Click again to erase everything':'Reset all progress')+'</button></div>'+
- '<div class="kpis">'+K('Cases completed',done+' / '+CASES.length)+K('Average case score',done?Math.round(tot/done)+' / 100':'-')+K('First-pass rate',done?Math.round(100*fp/done)+'%':'-')+K('Quick drills',ds.n?ds.ok+' / '+ds.n+' correct':'0 / '+ds.total)+'</div>'+
+ '<div class="kpis">'+K('Cases completed',done+' / '+CASES.length)+K('Average case score',done?Math.round(tot/done)+' / 100':'-')+K('First-pass rate',done?Math.round(100*fp/done)+'%':'-')+K('Quick drills',ds.n?ds.ok+' / '+ds.n+' correct':'0 / '+ds.total)+K('Final exam',bestExam())+'</div>'+
  '<div class="kpis">'+K('Billed',money(billed))+K('Collected from payers',money(paid))+K('Patient responsibility',money(pr))+K('Outstanding A/R',money(out))+K('Written off',money(wo))+'</div>'+
  '<div class="card"><h3>A/R aging (unpaid balances by days since service)</h3><div style="margin-top:10px;display:grid;gap:8px">'+aging.map((a,i)=>'<div style="display:grid;grid-template-columns:90px 1fr 90px;gap:10px;align-items:center"><span class="small muted">'+lab[i]+'</span><div class="bar"><i style="width:'+(a/mx*100)+'%"></i></div><span class="mono" style="text-align:right">'+money(a)+'</span></div>').join('')+'</div></div>'+
- '<div class="card"><h3>Where to start</h3><p class="muted" style="margin:6px 0 10px">Do the quick drills to warm up on denial codes and modifiers, then work the cases from the Cases page. Each case takes you through the full cycle, from registration to payment posting.</p><a class="btn pri" href="#worklist">Open cases</a> <a class="btn" href="#drills">Quick drills</a></div>';
+ '<div class="card"><h3>Where to start</h3><p class="muted" style="margin:6px 0 10px">Do the quick drills to warm up on denial codes and modifiers, then work the cases from the Cases page. Each case takes you through the full cycle, from registration to payment posting. When you are ready, take the timed final exam.</p><a class="btn pri" href="#worklist">Open cases</a> <a class="btn" href="#drills">Quick drills</a> <a class="btn" href="#exam">Final exam</a></div>';
 }
+function bestExam(){if(!S.exams.length)return '-';const b=S.exams.reduce((a,x)=>x.pct>a.pct?x:a);return b.grade+' ('+b.pct+'%)'}
 function resultsText(){
  const ds=drillStats();let t='Billing lab results'+(S.name?' - '+S.name:'')+'\n';
  CASES.forEach(C=>{const s=caseStatus(C);t+='Case '+C.id+' '+C.title+': '+s.t+'\n'});
- t+='Quick drills: '+ds.ok+'/'+ds.n+' correct (of '+ds.total+')';return t;
+ t+='Quick drills: '+ds.ok+'/'+ds.n+' correct (of '+ds.total+')\n';t+='Final exam: '+(S.exams.length?S.exams.map(x=>x.grade+' '+x.pct+'% on '+x.date).join(', '):'not taken');return t;
 }
 
 /* ===== Worklist ===== */
 function vWork(){
  return '<div class="pgh"><div><h2>Cases</h2><p>Each case is one patient visit. Read the note, verify coverage, build the claim, post the payment, and handle any denial.</p></div></div>'+
  '<div class="card scroll"><table class="t"><thead><tr><th>#</th><th>Case</th><th>Level</th><th>Patient</th><th>Payer</th><th>Date of service</th><th>Status</th><th></th></tr></thead><tbody>'+
- CASES.map(C=>{const s=caseStatus(C);return '<tr><td>'+C.id+'</td><td><b>'+esc(C.title)+'</b></td><td>'+pill(C.level,C.level==='Beginner'?'good':C.level==='Advanced'?'bad':'warn')+'</td><td>'+esc(C.pt.name)+'</td><td>'+C.ins.map(i=>PAYERS[i.payer].name).join(' / ')+'</td><td class="mono">'+C.dos+'</td><td>'+pill(s.t,s.k)+'</td><td><a class="btn sm" href="#case-'+C.id+'">'+(s.st?'Continue':'Open')+'</a></td></tr>'}).join('')+'</tbody></table></div>';
+ CASES.map(C=>{const s=caseStatus(C);return '<tr><td>'+C.id+'</td><td><b>'+esc(C.title)+'</b>'+(C.dental?' '+pill('Dental','info'):C.cob?' '+pill('COB','info'):'')+'</td><td>'+pill(C.level,C.level==='Beginner'?'good':C.level==='Advanced'?'bad':'warn')+'</td><td>'+esc(C.pt.name)+'</td><td>'+C.ins.map(i=>PAYERS[i.payer].name).join(' / ')+'</td><td class="mono">'+C.dos+'</td><td>'+pill(s.t,s.k)+'</td><td><a class="btn sm" href="#case-'+C.id+'">'+(s.st?'Continue':'Open')+'</a></td></tr>'}).join('')+'</tbody></table></div>';
 }
 
 /* ===== Case workspace ===== */
-function stepsBar(stage,act){
- const names=['Encounter','Registration','Claim','Payer response','Posting','Denials','Summary'];
+function stepsBar(C,stage,act){
+ const names=['Encounter','Registration','Claim','Payer response','Posting','Denials'].concat(C.cob?['Secondary']:[]).concat(['Summary']);
  return '<ol class="steps">'+names.map((n,i)=>{const k=i+1;return '<li><button class="'+(k===act?'on ':'')+(k<stage?'done':'')+'" data-a="step" data-s="'+k+'" '+(k>stage?'disabled':'')+'><i>'+(k<stage?'✓':k)+'</i>'+n+'</button></li>'}).join('')+'</ol>';
 }
 function vCase(id){
  const C=caseOf(id);if(!C)return '<p>Case not found. <a href="#worklist">Back to cases</a></p>';
+ if(EXM&&(!S.exam||!S.exam.ids.includes(id)))return '<div class="card">This case is not part of your exam. <a href="#exam">Back to the exam</a></div>';
+ if(EXM&&S.exam.status!=='run')return '<div class="card"><h3>The exam is closed</h3><p class="muted" style="margin:6px 0 10px">Your answers were submitted and locked.</p><a class="btn pri" href="#exam">See my result</a></div>';
  const c=cs(id),stage=stageOf(C,c),act=(sv&&sv<=stage)?sv:stage;
  if(stage===3&&!c.draft)c.draft=newDraft(C,c);
- const body=[null,s1,s2,s3,s4,s5,s6,s7][act](C,c,stage,act);
- return '<div class="pgh"><div><a class="small" href="#worklist">← Cases</a><h2>Case '+C.id+': '+esc(C.title)+'</h2><p>'+esc(C.pt.name)+' · '+esc(C.pt.id)+' · date of service <span class="mono">'+C.dos+'</span></p></div>'+pill(C.level,C.level==='Beginner'?'good':C.level==='Advanced'?'bad':'warn')+'</div>'+stepsBar(stage,act)+body;
+ const body=(C.cob?[null,s1,s2,s3,s4,s5,s6,sSec,sSum]:[null,s1,s2,s3,s4,s5,s6,sSum])[act](C,c,stage,act);
+ const kind=C.dental?pill('Dental','info'):C.cob?pill('Secondary insurance','info'):'';
+ return '<div class="pgh"><div><a class="small" href="'+(EXM?'#exam':'#worklist')+'">← '+(EXM?'Exam':'Cases')+'</a><h2>Case '+C.id+': '+esc(C.title)+'</h2><p>'+esc(C.pt.name)+' · '+esc(C.pt.id)+' · date of service <span class="mono">'+C.dos+'</span></p></div><div class="row">'+kind+pill(C.level,C.level==='Beginner'?'good':C.level==='Advanced'?'bad':'warn')+'</div></div>'+stepsBar(C,stage,act)+body;
 }
 function s1(C,c){
  return mission('اقرأ ملاحظة الزيارة (encounter note) كويس. حدّد نوع الزيارة (new أو established)، والتشخيصات، والخدمات والإجراءات اللي اتعملت، ومستوى الـ MDM. إنت هتعتمد على الملاحظة دي بس في الكودينج.')+
  '<article class="note"><div class="note-h"><div><b>'+esc(C.pt.name)+'</b> · '+esc(C.pt.id)+'<br><span class="muted small">DOB '+C.pt.dob+' · '+C.pt.sex+'</span></div><div class="mono small">Date of service '+C.dos+'<br>Provider '+esc(provName(C.prov))+'</div></div><dl>'+C.note.map(n=>'<dt>'+esc(n[0])+'</dt><dd>'+esc(n[1])+'</dd>').join('')+'</dl></article>'+
- '<div class="row" style="margin-top:12px"><button class="btn pri" data-a="read">'+(c.read?'Continue to registration':'I have read the note, go to registration')+'</button><button class="btn" data-a="hint">'+(hintOn[C.id]?'Hide hint':'Show hint')+'</button></div>'+
- (hintOn[C.id]?'<div class="mission" style="margin-top:12px"><b>تلميح</b><p>'+C.hint+'</p></div>':'');
+ '<div class="row" style="margin-top:12px"><button class="btn pri" data-a="read">'+(c.read?'Continue to registration':'I have read the note, go to registration')+'</button>'+(EXM?'':'<button class="btn" data-a="hint">'+(hintOn[C.id]?'Hide hint':'Show hint')+'</button>')+'</div>'+
+ (hintOn[C.id]&&!EXM?'<div class="mission" style="margin-top:12px"><b>تلميح</b><p>'+C.hint+'</p></div>':'');
 }
 function eligHTML(C,ins){
  const pay=PAYERS[ins.payer],act=covActive(ins,C.dos);
+ if(pay.dent){const h=ins.hist&&ins.hist.D0274;return '<div class="elig">'+(act?'ACTIVE':'INACTIVE')+' on date of service '+C.dos+'\nPlan: '+pay.name+' ('+pay.type+'), payer ID '+pay.id+'\nEffective: '+ins.eff+'   Terminated: '+(ins.term||'none')+'\nAnnual deductible: '+money(ins.ded)+', '+money(ins.dedRem)+' remaining (waived for preventive)\nPreventive (exams, x-rays, cleanings): covered at 100%\nBasic (fillings, extractions): plan pays '+(100-pay.dent.basic)+'% after deductible\nMajor (crowns, root canals): plan pays '+(100-pay.dent.major)+'% after deductible\nPrior authorization required for: '+pay.auth.join(', ')+'\nFrequency: bitewing x-rays (D0274) once per 12 months'+(h?'. Last paid '+h:'. No prior x-rays on file')+'\nTimely filing limit: '+pay.tf+' days from date of service</div>'}
  return '<div class="elig">'+(act?'ACTIVE':'INACTIVE')+' on date of service '+C.dos+'\nPlan: '+pay.name+' ('+pay.type+'), payer ID '+pay.id+'\nEffective: '+ins.eff+'   Terminated: '+(ins.term||'none')+'\nOffice visit copay: '+money(ins.copay)+'\nDeductible: '+money(ins.ded)+' annual, '+money(ins.dedRem)+' remaining\nCoinsurance: '+ins.coins+'%\nPreventive care and vaccines: covered at 100%\nPrior authorization required for: '+(pay.auth.length?pay.auth.join(', '):'none')+'\nTimely filing limit: '+pay.tf+' days from date of service</div>';
 }
 function s2(C,c){
@@ -633,6 +850,9 @@ function s2(C,c){
 /* --- claim form --- */
 function lineRow(d,l,i,edit){
  const dis=edit?'':' disabled';
+ if(isDentalClaim(caseOf(cur)))return '<tr><td><input class="mono" id="l-cpt'+i+'" list="dl-cdt" value="'+esc(l.cpt)+'" placeholder="CDT"'+dis+'><div class="small muted" id="ld'+i+'" style="max-width:190px"></div></td>'+
+ '<td><input class="mono" id="l-t'+i+'" value="'+esc(l.tooth||'')+'" placeholder="1-32" style="width:64px"'+dis+'></td><td><input class="mono" id="l-s'+i+'" value="'+esc(l.surf||'')+'" placeholder="MOD" style="width:72px"'+dis+'></td>'+
+ '<td><input type="number" min="1" id="l-u'+i+'" value="'+l.units+'"'+dis+'></td><td class="r mono" id="lc'+i+'"></td><td>'+(edit?'<button class="btn sm" data-a="rmline" data-i="'+i+'" aria-label="Remove line '+(i+1)+'">Remove</button>':'')+'</td></tr>';
  return '<tr><td><input class="mono" id="l-cpt'+i+'" list="dl-cpt" value="'+esc(l.cpt)+'" placeholder="CPT"'+dis+'><div class="small muted" id="ld'+i+'" style="max-width:190px"></div></td>'+
  '<td><select id="l-m1'+i+'"'+dis+'>'+MODS.map(m=>'<option value="'+m[0]+'" '+(l.m1===m[0]?'selected':'')+'>'+esc(m[1])+'</option>').join('')+'</select></td>'+
  '<td><select id="l-m2'+i+'"'+dis+'>'+MODS.map(m=>'<option value="'+m[0]+'" '+(l.m2===m[0]?'selected':'')+'>'+esc(m[1])+'</option>').join('')+'</select></td>'+
@@ -650,8 +870,8 @@ function claimForm(C,c,d,edit){
  '<label>Place of service<div class="ro">11 · Office</div></label>'+
  '<label>Prior authorization #<input id="f-auth" value="'+esc(d.auth)+'" placeholder="If required"'+dis+'></label>'+
  '<label>Claim frequency<div class="ro">'+(d.freq==='7'?'7 · Replacement of '+esc(d.icn):'1 · Original')+'</div></label></div>'+
- '<h4>Diagnoses (ICD-10-CM)</h4><div class="dxs">'+[0,1,2,3].map(i=>'<div class="dx"><span class="ltr">'+'ABCD'[i]+'</span><input class="mono" id="f-dx'+i+'" list="dl-icd" value="'+esc(d.dx[i])+'" placeholder="e.g. I10"'+dis+'><span class="dxd" id="dxd'+i+'"></span></div>').join('')+'</div>'+
- '<h4>Service lines</h4><div class="scroll"><table class="t lines"><thead><tr><th>CPT / HCPCS</th><th>Modifier 1</th><th>Modifier 2</th><th>Dx pointer</th><th>Units</th><th class="r">Charge</th><th></th></tr></thead><tbody>'+d.lines.map((l,i)=>lineRow(d,l,i,edit)).join('')+'</tbody><tfoot><tr><td colspan="5">Total charge</td><td class="r mono" id="tot"></td><td></td></tr></tfoot></table></div>'+
+ (isDentalClaim(C)?'<div class="alert info" style="margin-top:12px">Dental claim (ADA form). Services use CDT codes. Diagnoses are not needed. Enter the tooth number and surfaces where the code requires them.</div>':'<h4>Diagnoses (ICD-10-CM)</h4><div class="dxs">'+[0,1,2,3].map(i=>'<div class="dx"><span class="ltr">'+'ABCD'[i]+'</span><input class="mono" id="f-dx'+i+'" list="dl-icd" value="'+esc(d.dx[i])+'" placeholder="e.g. I10"'+dis+'><span class="dxd" id="dxd'+i+'"></span></div>').join('')+'</div>')+
+ '<h4>Service lines</h4><div class="scroll"><table class="t lines"><thead>'+(isDentalClaim(C)?'<tr><th>CDT code</th><th>Tooth #</th><th>Surface(s)</th><th>Units</th><th class="r">Charge</th><th></th></tr></thead><tbody>':'<tr><th>CPT / HCPCS</th><th>Modifier 1</th><th>Modifier 2</th><th>Dx pointer</th><th>Units</th><th class="r">Charge</th><th></th></tr></thead><tbody>')+d.lines.map((l,i)=>lineRow(d,l,i,edit)).join('')+'</tbody><tfoot><tr><td colspan="'+(isDentalClaim(C)?4:5)+'">Total charge</td><td class="r mono" id="tot"></td><td></td></tr></tfoot></table></div>'+
  (edit?'<div class="row" style="margin-top:12px"><button class="btn" data-a="addline">Add service line</button></div>':'')+'</section>';
 }
 function rejectPanel(sub){
@@ -672,20 +892,22 @@ function s3(C,c,stage,act){
  if(edit&&!c.correcting&&last&&last.ch==='rejected')top=rejectPanel(last);
  if(edit&&c.correcting)top='<div class="alert info">Replacement claim (frequency 7). Fix what caused the denial, then submit again. Original claim: <span class="mono">'+esc(d.icn)+'</span></div>';
  if(!edit)top='<div class="alert info">This is the claim as submitted. Claim #'+last.n+' · <span class="mono">'+last.icn+'</span></div>';
- const m=mission('ابني الـ claim زي ما هو في CMS-1500: تاريخ الخدمة ومقدم الخدمة، تشخيصات ICD-10، أكواد CPT/HCPCS، الـ modifiers والـ units، وربط كل خدمة بالتشخيص المناسب (diagnosis pointer). بعدين شغّل الـ scrubber وابعت الـ claim.');
- return m+top+claimForm(C,c,d,edit)+(edit?'<div class="row"><button class="btn" data-a="scrub">Run scrubber</button><button class="btn pri" data-a="submit">Submit to clearinghouse</button><button class="btn" data-a="hint">'+(hintOn[C.id]?'Hide hint':'Show hint')+'</button></div>'+(hintOn[C.id]?'<div class="mission" style="margin-top:12px"><b>تلميح</b><p>'+C.hint+'</p></div>':'')+'<div id="scrubout" style="margin-top:12px"></div>':'');
+ const m=C.dental?mission('ابني الـ claim على نموذج الأسنان (ADA): اكتب أكواد CDT، ورقم السن (tooth) والأسطح (surfaces) لما الكود يطلبها، والـ units. مفيش diagnosis pointer في الأسنان. بعدين شغّل الـ scrubber وابعت الـ claim.'):mission('ابني الـ claim زي ما هو في CMS-1500: تاريخ الخدمة ومقدم الخدمة، تشخيصات ICD-10، أكواد CPT/HCPCS، الـ modifiers والـ units، وربط كل خدمة بالتشخيص المناسب (diagnosis pointer). بعدين شغّل الـ scrubber وابعت الـ claim.');
+ return m+top+claimForm(C,c,d,edit)+(edit?'<div class="row"><button class="btn" data-a="scrub">Run scrubber</button><button class="btn pri" data-a="submit">Submit to clearinghouse</button>'+(EXM?'':'<button class="btn" data-a="hint">'+(hintOn[C.id]?'Hide hint':'Show hint')+'</button>')+'</div>'+(hintOn[C.id]&&!EXM?'<div class="mission" style="margin-top:12px"><b>تلميح</b><p>'+C.hint+'</p></div>':'')+'<div id="scrubout" style="margin-top:12px"></div>':'');
 }
 function refreshDerived(){
  const d=formClaim;if(!d||!$('#f-dos'))return;
  for(let i=0;i<4;i++){const code=d.dx[i],el=$('#dxd'+i);if(!el)continue;el.textContent=code?(ICD[code]||(ICD_TRUNC[code]?'Needs more characters':'Not a valid code')):'';el.className='dxd '+(code?(ICD[code]?'ok':'bad'):'')}
- d.lines.forEach((l,i)=>{const a=$('#ld'+i);if(!a)return;a.textContent=l.cpt?(CPT[l.cpt]?CPT[l.cpt].d:'Unknown code'):'';$('#lc'+i).textContent=money(lineCharge(l));if(formEdit)for(let p=0;p<4;p++)$('#l-p'+i+'-'+p).disabled=!d.dx[p]});
+ d.lines.forEach((l,i)=>{const a=$('#ld'+i);if(!a)return;a.textContent=l.cpt?(CPT[l.cpt]?CPT[l.cpt].d:'Unknown code'):'';$('#lc'+i).textContent=money(lineCharge(l));if(formEdit)for(let p=0;p<4;p++){const e=$('#l-p'+i+'-'+p);if(e)e.disabled=!d.dx[p]}});
  $('#tot').textContent=money(chg(d));
 }
 function collect(){
  if(!formEdit||!$('#f-dos'))return;const d=cs(cur).draft;
  d.insIdx=+$('#f-ins').value;d.dos=$('#f-dos').value;d.prov=$('#f-prov').value;d.auth=$('#f-auth').value.trim();
- for(let i=0;i<4;i++)d.dx[i]=$('#f-dx'+i).value.trim().toUpperCase();
- d.lines.forEach((l,i)=>{l.cpt=$('#l-cpt'+i).value.trim().toUpperCase();l.m1=$('#l-m1'+i).value;l.m2=$('#l-m2'+i).value;l.units=Math.max(1,parseInt($('#l-u'+i).value,10)||1);for(let p=0;p<4;p++)l.ptr[p]=$('#l-p'+i+'-'+p).checked});
+ for(let i=0;i<4;i++){const e=$('#f-dx'+i);if(e)d.dx[i]=e.value.trim().toUpperCase()}
+ d.lines.forEach((l,i)=>{l.cpt=$('#l-cpt'+i).value.trim().toUpperCase();l.units=Math.max(1,parseInt($('#l-u'+i).value,10)||1);
+  if($('#l-t'+i)){l.tooth=$('#l-t'+i).value.trim();l.surf=$('#l-s'+i).value.trim().toUpperCase()}
+  else{l.m1=$('#l-m1'+i).value;l.m2=$('#l-m2'+i).value;for(let p=0;p<4;p++)l.ptr[p]=$('#l-p'+i+'-'+p).checked}});
  save();refreshDerived();
 }
 function doSubmit(){
@@ -708,8 +930,8 @@ function eraTable(C,sub){
  const codes=new Set(['CO-45']);e.lines.forEach(L=>{if(L.pr1)codes.add('PR-1');if(L.pr2)codes.add('PR-2');if(L.pr3)codes.add('PR-3');if(L.deny)codes.add(L.deny)});
  return '<div class="card"><div class="row sp"><h3>Remittance advice (ERA) from '+pay.name+'</h3><span class="mono small">'+e.check+' · '+sub.icn+'</span></div>'+
  (e.prevPaid!=null?'<div class="alert info" style="margin-top:10px">Replacement claim: the previous payment of '+money(e.prevPaid)+' is reversed and the claim is reprocessed. Post the final totals below.</div>':'')+
- '<div class="scroll" style="margin-top:8px"><table class="t"><thead><tr><th>CPT</th><th>Mod</th><th class="r">Units</th><th class="r">Billed</th><th class="r">Allowed</th><th class="r">Paid</th><th class="r">CO-45</th><th class="r">PR-1</th><th class="r">PR-2</th><th class="r">PR-3</th><th class="r">Denied</th><th>Reason</th></tr></thead><tbody>'+
- e.lines.map(L=>'<tr><td class="mono">'+L.cpt+'</td><td class="mono">'+(L.mods.join(',')||'-')+'</td><td class="r">'+L.units+'</td><td class="r">'+money(L.charge)+'</td><td class="r">'+money(L.allowed)+'</td><td class="r">'+money(L.paid)+'</td><td class="r">'+money(L.co45)+'</td><td class="r">'+money(L.pr1)+'</td><td class="r">'+money(L.pr2)+'</td><td class="r">'+money(L.pr3)+'</td><td class="r">'+money(L.denied)+'</td><td>'+(L.deny?pill(L.deny,'bad'):'')+'</td></tr>').join('')+
+ '<div class="scroll" style="margin-top:8px"><table class="t"><thead><tr><th>Code</th><th>Mod / tooth</th><th class="r">Units</th><th class="r">Billed</th><th class="r">Allowed</th><th class="r">Paid</th><th class="r">CO-45</th><th class="r">PR-1</th><th class="r">PR-2</th><th class="r">PR-3</th><th class="r">Denied</th><th>Reason</th></tr></thead><tbody>'+
+ e.lines.map(L=>'<tr><td class="mono">'+L.cpt+'</td><td class="mono">'+(L.tooth?'#'+L.tooth+(L.surf?' '+L.surf:''):(L.mods.join(',')||'-'))+'</td><td class="r">'+L.units+'</td><td class="r">'+money(L.charge)+'</td><td class="r">'+money(L.allowed)+'</td><td class="r">'+money(L.paid)+'</td><td class="r">'+money(L.co45)+'</td><td class="r">'+money(L.pr1)+'</td><td class="r">'+money(L.pr2)+'</td><td class="r">'+money(L.pr3)+'</td><td class="r">'+money(L.denied)+'</td><td>'+(L.deny?pill(L.deny,'bad'):'')+'</td></tr>').join('')+
  '</tbody><tfoot><tr><td colspan="3">Totals</td><td class="r">'+money(t.billed)+'</td><td class="r">'+money(t.allowed)+'</td><td class="r">'+money(t.paid)+'</td><td class="r">'+money(t.co45)+'</td><td class="r">'+money(t.pr1)+'</td><td class="r">'+money(t.pr2)+'</td><td class="r">'+money(t.pr3)+'</td><td class="r">'+money(t.denied)+'</td><td></td></tr></tfoot></table></div>'+
  '<div class="small muted" style="margin-top:10px">'+[...codes].map(k=>'<div><span class="mono">'+k+'</span> '+esc(CARC[k].t)+'</div>').join('')+'</div></div>';
 }
@@ -730,18 +952,38 @@ function doPost(n){
  if(c.postTries[n]>=3)postFb+='<div class="alert info">Hint: totals are paid '+money(t.paid)+', CO-45 '+money(t.co45)+', PR '+money(t.pr)+', denied '+money(t.denied)+'.</div>';
  save();render();
 }
+function appealCard(C,tgt){
+ const A=tgt.appeal||{text:'',res:null},r=A.res;
+ let fb='';
+ if(r)fb='<div style="margin-top:12px"><b>Checklist: '+r.hit+' of '+r.items.length+' · '+r.words+' words</b>'+r.items.map(i=>'<div class="alert '+(i.ok?'good':'bad')+'" style="margin:6px 0 0"><b>'+(i.ok?'✓ ':'✕ ')+esc(i.k)+'</b>'+(i.ok?'':'<div class="ar">'+i.ar+'</div>')+'</div>').join('')+(r.pass?'':'<div class="alert info" style="margin-top:8px">You need at least 6 of 8 items and 40 words. Edit the letter and check again.</div>')+'</div>';
+ return '<section class="card"><h3>Write the appeal letter</h3><p class="muted" style="margin:6px 0 10px">You chose to appeal. Write the letter you would send to '+PAYERS[C.ins[tgt.claim.insIdx].payer].name+'. Use the ERA, the visit note and the claim number '+tgt.icn+'.</p>'+
+ '<div class="mission" style="margin:0 0 10px"><b>المطلوب</b><p>اكتب خطاب appeal رسمي بالإنجليزي: اسم المريض، رقم الـ claim، تاريخ الخدمة، سبب الرفض، ليه الرفض غلط، المستندات المرفقة، وطلب واضح للـ payer، وإمضاء.</p></div>'+
+ '<textarea id="ap-text" data-n="'+tgt.n+'" rows="14" style="width:100%;font-family:var(--fm);font-size:13px" placeholder="Write your appeal letter here">'+esc(A.text||'')+'</textarea>'+
+ '<div class="row" style="margin-top:10px"><button class="btn" data-a="aptpl">Insert an outline</button><button class="btn pri" data-a="apcheck" data-n="'+tgt.n+'">Check and send the appeal</button></div>'+fb+'</section>';
+}
 function s6(C,c){
  const tgt=[...c.subs].reverse().find(s=>s.posted&&deniedLines(s).length);
- let h=mission('لكل خدمة مرفوضة اقرا كود الـ denial (CARC) وحدد السبب، واختار الإجراء الصح: corrected claim ولا appeal ولا write-off ولا تحويل للمريض. لو اخترت corrected claim هتختار كمان الـ frequency code المناسب.');
- if(!tgt)return h+'<div class="alert good">No denials on this case.</div><button class="btn pri" data-a="step" data-s="7">Go to summary</button>';
- const lines=deniedLines(tgt),fb=actFb[C.id]||{},allOk=lines.every(L=>tgt.acts[L.i]&&tgt.acts[L.i].ok);
+ let h=mission('لكل خدمة مرفوضة اقرا كود الـ denial (CARC) وحدد السبب، واختار الإجراء الصح: corrected claim ولا appeal ولا write-off ولا تحويل للمريض. لو اخترت corrected claim هتختار كمان الـ frequency code المناسب. ولو الإجراء الصح appeal هتكتب خطاب الـ appeal.');
+ const next=C.cob?'<button class="btn pri" data-a="step" data-s="7">Continue to secondary billing</button>':'<button class="btn pri" data-a="step" data-s="7">Go to summary</button>';
+ if(!tgt)return h+'<div class="alert good">No denials on this case.</div>'+next;
+ const lines=deniedLines(tgt),allOk=lines.every(L=>tgt.acts[L.i]&&tgt.acts[L.i].ok);
  h+=lines.map(L=>{const a=tgt.acts[L.i],info=CARC[L.deny];
-  return '<section class="card"><div class="row sp"><h3>'+L.cpt+(L.mods.length?'-'+L.mods.join('-'):'')+' · '+money(L.denied)+'</h3>'+pill(L.deny,'bad')+'</div><p style="margin:6px 0">'+esc(info.t)+'</p>'+
+  return '<section class="card"><div class="row sp"><h3>'+L.cpt+(L.mods.length?'-'+L.mods.join('-'):'')+(L.tooth?' #'+L.tooth+(L.surf?' '+L.surf:''):'')+' · '+money(L.denied)+'</h3>'+pill(L.deny,'bad')+'</div><p style="margin:6px 0">'+esc(info.t)+'</p>'+
   '<label style="max-width:420px">Action<select id="a-'+L.i+'" '+(a&&a.ok?'disabled':'')+'><option value="">Choose an action</option>'+ACTIONS.map(x=>'<option value="'+x[0]+'" '+(a&&a.act===x[0]?'selected':'')+'>'+x[1]+'</option>').join('')+'</select></label>'+
   (a?'<div class="alert '+(a.ok?'good':'bad')+'" style="margin-top:10px"><b>'+(a.ok?'Correct action.':'Not the best action.')+'</b><div class="ar">'+info.ar+'</div></div>':'')+'</section>'}).join('');
  if(!allOk)return h+'<button class="btn pri" data-a="applyact" data-n="'+tgt.n+'">Apply actions</button>';
- if(lines.some(L=>expectedAction(C,tgt,L)==='corrected'))return h+'<section class="card"><h3>Create the corrected claim</h3><p class="muted" style="margin:6px 0 10px">Which claim frequency code do you use when you resend a claim that the payer already processed?</p><label style="flex-direction:row;gap:8px;align-items:center"><input type="radio" name="freq" value="1"> 1 · Original claim</label><label style="flex-direction:row;gap:8px;align-items:center"><input type="radio" name="freq" value="7"> 7 · Replacement of a prior claim</label><div class="row" style="margin-top:12px"><button class="btn pri" data-a="mkcorr" data-n="'+tgt.n+'">Create corrected claim</button></div></section>';
- return h+'<div class="alert good">All denials handled.</div><button class="btn pri" data-a="step" data-s="7">Go to summary</button>';
+ const needLetter=lines.some(L=>expectedAction(C,tgt,L)==='appeal'),corr=lines.some(L=>expectedAction(C,tgt,L)==='corrected');
+ if(needLetter&&!(tgt.appeal&&tgt.appeal.pass))return h+appealCard(C,tgt);
+ if(needLetter)h+='<section class="card"><div class="alert good">Appeal letter sent. Checklist '+tgt.appeal.res.hit+' of '+tgt.appeal.res.items.length+'.</div><details><summary>Show my letter</summary><pre style="white-space:pre-wrap;font-family:var(--fm);font-size:12.5px">'+esc(tgt.appeal.text)+'</pre></details></section>';
+ if(corr)return h+'<section class="card"><h3>Create the corrected claim</h3><p class="muted" style="margin:6px 0 10px">Which claim frequency code do you use when you resend a claim that the payer already processed?</p><label style="flex-direction:row;gap:8px;align-items:center"><input type="radio" name="freq" value="1"> 1 · Original claim</label><label style="flex-direction:row;gap:8px;align-items:center"><input type="radio" name="freq" value="7"> 7 · Replacement of a prior claim</label><div class="row" style="margin-top:12px"><button class="btn pri" data-a="mkcorr" data-n="'+tgt.n+'">Create corrected claim</button></div></section>';
+ return h+'<div class="alert good">All denials handled.</div>'+next;
+}
+function doAppealCheck(n){
+ const C=caseOf(cur),c=cs(cur),sub=c.subs.find(s=>s.n===n);
+ const ta=$('#ap-text');sub.appeal=sub.appeal||{text:'',score:0,pass:false};if(ta)sub.appeal.text=ta.value;
+ const res=gradeAppeal(C,sub,sub.appeal.text);sub.appeal.res=res;sub.appeal.score=Math.max(sub.appeal.score||0,res.score);sub.appeal.tries=(sub.appeal.tries||0)+1;
+ if(res.pass){sub.appeal.pass=true;const lines=deniedLines(sub);if(!lines.some(L=>expectedAction(C,sub,L)==='corrected'))sub.resolved=true}
+ save();render();if(res.pass)toast('Appeal letter sent');
 }
 function applyActions(n){
  const C=caseOf(cur),c=cs(cur),sub=c.subs.find(s=>s.n===n);let any=false;
@@ -749,7 +991,7 @@ function applyActions(n){
   const ok=v===expectedAction(C,sub,L);c.actTries++;if(ok)c.actOK++;sub.acts[L.i]={act:v,ok}});
  if(!any){toast('Choose an action first');return}
  const lines=deniedLines(sub);
- if(lines.every(L=>sub.acts[L.i]&&sub.acts[L.i].ok)&&!lines.some(L=>expectedAction(C,sub,L)==='corrected'))sub.resolved=true;
+ if(lines.every(L=>sub.acts[L.i]&&sub.acts[L.i].ok)&&!lines.some(L=>['corrected','appeal'].includes(expectedAction(C,sub,L))))sub.resolved=true;
  save();render();
 }
 function makeCorrected(n){
@@ -758,13 +1000,49 @@ function makeCorrected(n){
  const d=clone(sub.claim);d.freq=f.value;d.icn=sub.icn;
  c.draft=d;c.correcting=true;sub.resolved=true;sv=null;save();render();window.scrollTo(0,0);
 }
-function s7(C,c,stage){
- if(stage<7)return mission('كمّل الخطوات السابقة عشان تظهر النتيجة.')+'<div class="alert info">Finish the earlier steps to see your score.</div>';
+function sSec(C,c,stage,act){
+ const sub=c.subs[c.subs.length-1];
+ if(!sub||!sub.era||!sub.posted)return '<div class="alert info">Post the primary payment first.</div>';
+ const t=sub.era.tot,sec=c.sec||{},prim=PAYERS[C.ins[sub.claim.insIdx].payer];
+ let h=mission('الـ primary دفع. دلوقتي ابعت الـ claim للتأمين التاني (secondary) ومعاه اللي الـ primary دفعه ومسؤولية المريض من الـ ERA. الـ secondary بيدفع لحد الـ allowed amount بتاعه بعد ما نخصم اللي دفعه الـ primary، ومش هيدفع أكتر من مسؤولية المريض. اللي يفضل بعد كده على المريض.');
+ h+='<div class="card"><h3>Primary result from '+prim.name+'</h3><div class="kpis" style="margin:10px 0 0"><div class="kpi"><small>Billed</small><b>'+money(t.billed)+'</b></div><div class="kpi"><small>Allowed</small><b>'+money(t.allowed)+'</b></div><div class="kpi"><small>Paid by primary</small><b>'+money(t.paid)+'</b></div><div class="kpi"><small>Patient responsibility</small><b>'+money(t.pr)+'</b></div></div></div>';
+ if(!sec.subm){
+  h+='<section class="card"><h3>Secondary claim</h3><div class="g4" style="margin-top:10px"><label>Bill this coverage as secondary<select id="sc-ins"><option value="">Choose coverage</option>'+C.ins.map((x,i)=>'<option value="'+i+'">'+PAYERS[x.payer].name+' · '+x.member+'</option>').join('')+'</select></label><label>Amount paid by the primary<input type="number" step="0.01" id="sc-paid"></label><label>Patient responsibility after the primary (PR-1 + PR-2 + PR-3)<input type="number" step="0.01" id="sc-pr"></label></div><div class="row" style="margin-top:12px"><button class="btn pri" data-a="secsub">Submit secondary claim</button></div>'+
+  (secFb.length?'<div style="margin-top:10px">'+secFb.map(e=>'<div class="alert bad">'+esc(e[0])+'<div class="ar">'+e[1]+'</div></div>').join('')+'</div>':'')+'</section>';
+  return h;
+ }
+ const sp=PAYERS[C.ins[sec.idx].payer];
+ h+='<div class="alert good">Secondary claim to '+sp.name+' accepted by the clearinghouse, with the primary payment information attached.</div>';
+ if(!sec.era)return h+'<button class="btn pri" data-a="secera">Receive secondary payer response</button>';
+ const e=sec.era;
+ h+='<div class="card"><div class="row sp"><h3>Remittance advice (ERA) from '+esc(e.payer)+'</h3><span class="mono small">'+e.check+'</span></div><table class="t" style="margin-top:8px"><tbody><tr><td>Total billed</td><td class="r mono">'+money(t.billed)+'</td></tr><tr><td>Other payer paid (primary)</td><td class="r mono">'+money(e.primaryPaid)+'</td></tr><tr><td>Secondary allowed amount</td><td class="r mono">'+money(e.allowed)+'</td></tr><tr><td><b>Secondary payment</b></td><td class="r mono"><b>'+money(e.paid)+'</b></td></tr></tbody></table><div class="small muted" style="margin-top:8px">The secondary pays up to its own allowed amount minus what the primary paid, and never more than the patient responsibility.</div></div>';
+ if(sec.posted)return h+'<div class="alert good">Secondary payment posted. Paid '+money(e.paid)+'. The patient now owes '+money(e.remain)+'.</div><button class="btn pri" data-a="step" data-s="8">Go to summary</button>';
+ h+='<section class="card"><h3>Post the secondary payment</h3><div class="g4" style="margin-top:10px"><label>Paid by the secondary<input type="number" step="0.01" id="sc-spaid"></label><label>Patient balance after both payers<input type="number" step="0.01" id="sc-bal"></label></div><div class="row" style="margin-top:12px"><button class="btn pri" data-a="secpost">Post payment</button></div>'+(secPostFb?'<div style="margin-top:10px">'+secPostFb+'</div>':'')+'</section>';
+ return h;
+}
+function doSecSubmit(){
+ const C=caseOf(cur),c=cs(cur),v=id=>parseFloat($(id).value),iv=$('#sc-ins').value;
+ secFb=submitSecondary(C,c,iv===''?null:+iv,v('#sc-paid'),v('#sc-pr'));save();render();if(!secFb.length)toast('Secondary claim accepted');
+}
+function doSecPost(){
+ const C=caseOf(cur),c=cs(cur),s=c.sec,e=s.era;s.postTries=(s.postTries||0)+1;
+ const a=parseFloat($('#sc-spaid').value),b=parseFloat($('#sc-bal').value),bad=[];
+ if(!(Math.abs(a-e.paid)<0.005))bad.push('Paid by the secondary');if(!(Math.abs(b-e.remain)<0.005))bad.push('Patient balance after both payers');
+ if(!bad.length){s.posted=true;secPostFb='';save();render();toast('Secondary payment posted');return}
+ secPostFb='<div class="alert bad">These do not match: '+bad.join(', ')+'.<div class="ar">الرصيد على المريض = مسؤولية المريض بعد الـ primary ناقص اللي دفعه الـ secondary.</div></div>';
+ if(s.postTries>=3)secPostFb+='<div class="alert info">Hint: secondary paid '+money(e.paid)+', patient balance '+money(e.remain)+'.</div>';
+ save();render();
+}
+function sSum(C,c,stage){
+ if(stage<SUM(C))return mission('كمّل الخطوات السابقة عشان تظهر النتيجة.')+'<div class="alert info">Finish the earlier steps to see your score.</div>';
+ if(EXM)return '<div class="card"><h3>Case submitted</h3><p class="muted" style="margin:6px 0 10px">Your score for this case will be shown when you finish the exam.</p><a class="btn pri" href="#exam">Back to the exam</a></div>';
  if(!c.score)c.score=computeScore(C,c);const b=c.score;save();
  const row=(k,v,m)=>'<div style="display:grid;grid-template-columns:150px 1fr 60px;gap:10px;align-items:center;margin:6px 0"><span>'+k+'</span><div class="bar"><i style="width:'+(v/m*100)+'%"></i></div><span class="mono" style="text-align:right">'+v+'/'+m+'</span></div>';
+ const mx=b.max||{ins:10,coding:50,first:10,post:20,den:10};
  const first=(c.subs.find(s=>s.ch==='accepted')||c.subs[0]).claim;
- return '<section class="card"><div class="row sp"><h3>Case score</h3><b style="font-size:26px">'+b.total+' / 100</b></div>'+row('Insurance and eligibility',b.ins,10)+row('Coding accuracy',b.coding,50)+row('First-pass claim',b.first,10)+row('Payment posting',b.post,20)+row('Denial handling',b.den,10)+'</section>'+
- '<section class="card"><h3>Expected coding</h3><div class="small muted" style="margin:6px 0">Dx: '+C.exp.dx.join(', ')+(C.exp.auth?' · Auth: '+C.exp.auth:'')+' · Insurance: '+PAYERS[C.ins[C.exp.ins].payer].name+'</div><ul>'+C.exp.lines.map(l=>'<li class="mono">'+lineText({cpt:l.cpt,mods:l.mods,units:l.units,dx:l.dx.concat(l.opt?[]:[])})+'</li>').join('')+'</ul><h4>What you billed (first claim accepted by the clearinghouse)</h4><ul>'+first.lines.map(l=>'<li class="mono">'+lineText(normLine(first,l))+'</li>').join('')+'</ul></section>'+
+ const sec=C.cob&&c.sec&&c.sec.era?'<section class="card"><h3>Secondary billing</h3><div class="small muted" style="margin-top:6px">Primary paid '+money(c.sec.era.primaryPaid)+' · secondary paid '+money(c.sec.era.paid)+' · patient owes '+money(c.sec.era.remain)+'</div></section>':'';
+ return '<section class="card"><div class="row sp"><h3>Case score</h3><b style="font-size:26px">'+b.total+' / 100</b></div>'+row('Insurance and eligibility',b.ins,mx.ins)+row('Coding accuracy',b.coding,mx.coding)+row('First-pass claim',b.first,mx.first)+row('Payment posting',b.post,mx.post)+row('Denial handling',b.den,mx.den)+(C.cob?row('Secondary billing',b.sec,mx.sec):'')+'</section>'+
+ '<section class="card"><h3>Expected coding</h3><div class="small muted" style="margin:6px 0">'+(C.exp.dx.length?'Dx: '+C.exp.dx.join(', ')+' · ':'')+(C.exp.auth?'Auth: '+C.exp.auth+' · ':'')+'Primary insurance: '+PAYERS[C.ins[C.exp.ins].payer].name+(C.cob?' · Secondary: '+PAYERS[C.ins[C.exp.sec].payer].name:'')+'</div><ul>'+C.exp.lines.map(l=>'<li class="mono">'+lineText(l)+'</li>').join('')+'</ul><h4>What you billed (first claim accepted by the clearinghouse)</h4><ul>'+first.lines.map(l=>'<li class="mono">'+lineText(normLine(first,l))+'</li>').join('')+'</ul></section>'+sec+
  '<div class="mission"><b>الدرس المستفاد</b><p>'+C.lesson+'</p></div>'+
  '<div class="row"><button class="btn" data-a="resetcase">Retry this case</button>'+(C.id<CASES.length?'<a class="btn pri" href="#case-'+(C.id+1)+'">Next case</a>':'<a class="btn pri" href="#dashboard">Back to dashboard</a>')+'</div>';
 }
@@ -776,8 +1054,9 @@ function vClaims(){
  return '<div class="pgh"><div><h2>Claims</h2><p>Every claim you have submitted.</p></div></div><div class="card scroll">'+(rows?'<table class="t"><thead><tr><th>Case</th><th>Patient</th><th>Payer</th><th>Date of service</th><th>ICN</th><th>Type</th><th class="r">Billed</th><th>Status</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>':'<p class="muted">No claims yet. Open a case and submit one.</p>')+'</div>';
 }
 function vPayments(){
- const rows=allSubs().filter(x=>x.s.era).map(({C,s})=>{const t=s.era.tot;return '<tr><td class="mono">'+s.era.check+'</td><td>'+C.id+' · '+esc(C.pt.name)+'</td><td>'+PAYERS[C.ins[s.claim.insIdx].payer].name+'</td><td class="r mono">'+money(t.paid)+'</td><td class="r mono">'+money(t.co45)+'</td><td class="r mono">'+money(t.pr)+'</td><td class="r mono">'+money(t.denied)+'</td><td>'+pill(s.posted?'Posted':'Not posted',s.posted?'good':'warn')+'</td><td><a class="btn sm" href="#case-'+C.id+'">Open</a></td></tr>'}).join('');
- return '<div class="pgh"><div><h2>Payments</h2><p>Remittances received from payers.</p></div></div><div class="card scroll">'+(rows?'<table class="t"><thead><tr><th>Check / EFT</th><th>Case</th><th>Payer</th><th class="r">Paid</th><th class="r">CO-45</th><th class="r">Patient</th><th class="r">Denied</th><th>Status</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>':'<p class="muted">No remittances yet.</p>')+'</div>';
+ let rows=allSubs().filter(x=>x.s.era).map(({C,s})=>{const t=s.era.tot;return '<tr><td class="mono">'+s.era.check+'</td><td>'+C.id+' · '+esc(C.pt.name)+'</td><td>'+PAYERS[C.ins[s.claim.insIdx].payer].name+'</td><td class="r mono">'+money(t.paid)+'</td><td class="r mono">'+money(t.co45)+'</td><td class="r mono">'+money(t.pr)+'</td><td class="r mono">'+money(t.denied)+'</td><td>'+pill(s.posted?'Posted':'Not posted',s.posted?'good':'warn')+'</td><td><a class="btn sm" href="#case-'+C.id+'">Open</a></td></tr>'}).join('');
+ const srows=CASES.filter(C=>S.cases[C.id]&&S.cases[C.id].sec&&S.cases[C.id].sec.era).map(C=>{const e=S.cases[C.id].sec.era;return '<tr><td class="mono">'+e.check+'</td><td>'+C.id+' · '+esc(C.pt.name)+' (secondary)</td><td>'+e.payer+'</td><td class="r mono">'+money(e.paid)+'</td><td class="r mono">-</td><td class="r mono">'+money(e.remain)+'</td><td class="r mono">-</td><td>'+pill(S.cases[C.id].sec.posted?'Posted':'Not posted',S.cases[C.id].sec.posted?'good':'warn')+'</td><td><a class="btn sm" href="#case-'+C.id+'">Open</a></td></tr>'}).join('');
+ return '<div class="pgh"><div><h2>Payments</h2><p>Remittances received from payers.</p></div></div><div class="card scroll">'+((rows||srows)?'<table class="t"><thead><tr><th>Check / EFT</th><th>Case</th><th>Payer</th><th class="r">Paid</th><th class="r">CO-45</th><th class="r">Patient</th><th class="r">Denied</th><th>Status</th><th></th></tr></thead><tbody>'+rows+srows+'</tbody></table>':'<p class="muted">No remittances yet.</p>')+'</div>';
 }
 function vDenials(){
  const rows=[];allSubs().forEach(({C,s})=>{if(!s.era)return;deniedLines(s).forEach(L=>{const a=s.acts[L.i];rows.push('<tr><td>'+C.id+' · '+esc(C.pt.name)+'</td><td class="mono">'+L.cpt+'</td><td>'+pill(L.deny,'bad')+'</td><td>'+esc(CARC[L.deny].t)+'</td><td class="r mono">'+money(L.denied)+'</td><td>'+(a&&a.ok?pill(ACTIONS.find(x=>x[0]===a.act)[1],'good'):pill('Needs action','warn'))+'</td><td><a class="btn sm" href="#case-'+C.id+'">Open</a></td></tr>')})});
@@ -788,13 +1067,16 @@ function vPatients(){
  CASES.map(C=>{const c=S.cases[C.id],f=c?fin(C,c):null;return '<tr><td class="mono">'+C.pt.id+'</td><td>'+esc(C.pt.name)+'</td><td class="mono">'+C.pt.dob+'</td><td>'+C.ins.map(i=>PAYERS[i.payer].name).join(' / ')+'</td><td class="r mono">'+(f&&c.subs.some(s=>s.posted)?money(f.pr):'-')+'</td><td><a class="btn sm" href="#case-'+C.id+'">Case '+C.id+'</a></td></tr>'}).join('')+'</tbody></table></div>';
 }
 function vRef(){
- const tabs=[['cpt','CPT and HCPCS'],['icd','ICD-10'],['mod','Modifiers'],['carc','Denial codes'],['payers','Payers'],['em','E/M basics']];
+ const tabs=[['cpt','CPT and HCPCS'],['icd','ICD-10'],['mod','Modifiers'],['carc','Denial codes'],['payers','Payers'],['dental','Dental (CDT)'],['cob','Secondary insurance'],['appeal','Appeal letters'],['em','E/M basics']];
  let b='';
- if(refTab==='cpt')b='<table class="t"><thead><tr><th>Code</th><th>Description</th><th>Type</th><th class="r">Fee</th></tr></thead><tbody>'+Object.keys(CPT).map(k=>'<tr><td class="mono">'+k+'</td><td>'+CPT[k].d+'</td><td>'+CPT[k].t+'</td><td class="r mono">'+money(CPT[k].fee)+'</td></tr>').join('')+'</tbody></table>';
+ if(refTab==='cpt')b='<table class="t"><thead><tr><th>Code</th><th>Description</th><th>Type</th><th class="r">Fee</th></tr></thead><tbody>'+Object.keys(CPT).filter(k=>CPT[k].t!=='dent').map(k=>'<tr><td class="mono">'+k+'</td><td>'+CPT[k].d+'</td><td>'+CPT[k].t+'</td><td class="r mono">'+money(CPT[k].fee)+'</td></tr>').join('')+'</tbody></table>';
  if(refTab==='icd')b='<table class="t"><thead><tr><th>Code</th><th>Description</th></tr></thead><tbody>'+Object.keys(ICD).map(k=>'<tr><td class="mono">'+k+'</td><td>'+ICD[k]+'</td></tr>').join('')+'</tbody></table><p class="small muted">Always code to the highest specificity available. A code that needs another character is rejected.</p>';
  if(refTab==='mod')b='<table class="t"><tbody>'+MODS.slice(1).map(m=>'<tr><td class="mono">'+m[0]+'</td><td>'+m[1].slice(3)+'</td></tr>').join('')+'</tbody></table>';
  if(refTab==='carc')b='<table class="t"><thead><tr><th>Code</th><th>Meaning</th><th>بالعربي</th></tr></thead><tbody>'+Object.keys(CARC).map(k=>'<tr><td class="mono">'+k+'</td><td>'+esc(CARC[k].t)+'</td><td class="ar">'+CARC[k].ar+'</td></tr>').join('')+'</tbody></table><p class="small muted">CO means contractual obligation (provider liability). PR means patient responsibility.</p>';
  if(refTab==='payers')b='<table class="t"><thead><tr><th>Payer</th><th>Type</th><th>Payer ID</th><th>Pays (of billed)</th><th>Timely filing</th><th>Prior auth for</th></tr></thead><tbody>'+Object.keys(PAYERS).map(k=>{const p=PAYERS[k];return '<tr><td>'+p.name+'</td><td>'+p.type+'</td><td class="mono">'+p.id+'</td><td>'+Math.round(p.factor*100)+'% allowed</td><td>'+p.tf+' days</td><td class="mono">'+(p.auth.join(', ')||'none')+'</td></tr>'}).join('')+'</tbody></table>';
+ if(refTab==='dental')b='<table class="t"><thead><tr><th>Code</th><th>Description</th><th>Class</th><th>Tooth</th><th>Surfaces</th><th class="r">Fee</th></tr></thead><tbody>'+Object.keys(CPT).filter(k=>CPT[k].t==='dent').map(k=>{const x=CPT[k];return '<tr><td class="mono">'+k+'</td><td>'+x.d+'</td><td>'+x.cls+'</td><td>'+(x.tooth?'required':'-')+'</td><td>'+(x.surf||'-')+'</td><td class="r mono">'+money(x.fee)+'</td></tr>'}).join('')+'</tbody></table><p class="small muted">Surfaces: M mesial, O occlusal, D distal, B buccal, L lingual, I incisal, F facial. Teeth are numbered 1 to 32.</p>';
+ if(refTab==='cob')b='<div class="ar" style="line-height:1.9"><p><b>إزاي تحدد الـ primary؟</b></p><p>• تأمين الشخص نفسه (subscriber) قبل تأمينه كـ dependent على حد تاني.</p><p>• لو المريض لسه شغال: تأمين الشغل primary والتأمين العمري secondary.</p><p>• طفل عليه تأمينين من الأب والأم: <b>birthday rule</b>، اللي عيد ميلاده (الشهر واليوم) بييجي أول في السنة تأمينه primary.</p><p><b>الـ secondary</b> بيستلم الـ claim مع اللي دفعه الـ primary ومسؤولية المريض. بيدفع الأقل من: مسؤولية المريض، و(الـ allowed amount بتاعه ناقص اللي دفعه الـ primary). الباقي على المريض.</p></div>';
+ if(refTab==='appeal')b='<div class="ar" style="line-height:1.9"><p><b>الـ appeal للـ denials اللي ليها حق، مش للأخطاء اللي تتصلح بـ corrected claim.</b></p><p>الخطاب لازم يحتوي على: اسم المريض ورقمه، رقم الـ claim (ICN)، تاريخ الخدمة، كود الرفض وسببه، ليه الرفض غلط (الضرورة الطبية أو الطوارئ)، المستندات المرفقة، طلب واضح بإعادة المراجعة، واسم المرسل.</p><p>خلي الخطاب قصير ومهذب ومبني على الوقائع. وافتكر مهلة الـ appeal عند الـ payer.</p></div>';
  if(refTab==='em')b='<div class="ar" style="line-height:1.9"><p><b>مستوى الـ E/M</b> بيتحدد بالـ MDM (medical decision making) أو بالوقت الكلي للزيارة.</p><p>Established patient: <span class="mono">99213</span> = low، <span class="mono">99214</span> = moderate.</p><p>New patient: <span class="mono">99203</span> = low، <span class="mono">99204</span> = moderate.</p><p><b>New</b> يعني المريض ماخدش خدمة من نفس التخصص في نفس الجروب في آخر 3 سنين.</p><p><b>Modifier 25</b>: E/M منفصل ومميز في نفس اليوم مع إجراء أو زيارة وقائية.</p><p><b>Dx pointer</b>: كل خدمة لازم تتربط بالتشخيص اللي بيبررها، والأهم يتحط أول.</p></div>';
  return '<div class="pgh"><div><h2>Reference</h2><p>Codes and rules used in this lab. All fees and payers are fictional.</p></div></div><div class="tabs">'+tabs.map(t=>'<button class="'+(refTab===t[0]?'on':'')+'" data-a="reftab" data-t="'+t[0]+'">'+t[1]+'</button>').join('')+'</div><div class="card scroll">'+b+'</div>';
 }
@@ -833,6 +1115,44 @@ function drillNext(){
  save();render();
 }
 
+
+/* ===== Final exam ===== */
+function examCaseRow(C){
+ const c=S.exam.cases[C.id];let st=['Not started',''],link='Start';
+ if(c&&c.read){const k=stageOf(C,c);if(k===SUM(C)){st=['Submitted','good'];link='Review'}else{st=['In progress, step '+k,'info'];link='Continue'}}
+ return '<tr><td>'+C.id+'</td><td><b>'+esc(C.title)+'</b></td><td>'+pill(C.level,C.level==='Beginner'?'good':C.level==='Advanced'?'bad':'warn')+'</td><td>'+esc(C.pt.name)+'</td><td>'+pill(st[0],st[1])+'</td><td>'+(S.exam.status==='run'?'<a class="btn sm" href="#x-'+C.id+'">'+link+'</a>':'')+'</td></tr>';
+}
+function histTable(){
+ if(!S.exams.length)return '';
+ return '<div class="card scroll"><h3>My exam history</h3><table class="t" style="margin-top:8px"><thead><tr><th>Date</th><th>Exam ID</th><th>Grade</th><th class="r">Score</th><th></th></tr></thead><tbody>'+[...S.exams].reverse().map(x=>'<tr><td class="mono">'+x.date+'</td><td class="mono">'+x.id+'</td><td>'+pill(x.grade,x.pass?'good':'bad')+'</td><td class="r mono">'+x.pct+'%</td><td>'+(x.pass?'<a class="btn sm" href="#cert-'+x.id+'">Certificate</a>':'')+'</td></tr>').join('')+'</tbody></table></div>';
+}
+function vExam(){
+ const E=S.exam;
+ if(E&&E.status==='run'){
+  return '<div class="pgh"><div><h2>Final exam</h2><p>Work the four cases below. Your time keeps running if you leave this page.</p></div></div>'+
+  mission('ده الامتحان النهائي. عندك 60 دقيقة و4 حالات. مفيش hints ولا payer-rule alerts. لما الوقت يخلص الامتحان بيتسلّم لوحده. تقدر تفتح الـ Reference بس.')+
+  '<div class="card scroll"><div class="row sp"><h3>Cases</h3><b class="mono" style="font-size:20px" id="exbig">'+fmtClock(examLeft())+'</b></div><table class="t" style="margin-top:8px"><thead><tr><th>#</th><th>Case</th><th>Level</th><th>Patient</th><th>Status</th><th></th></tr></thead><tbody>'+E.ids.map(id=>examCaseRow(caseOf(id))).join('')+'</tbody></table></div>'+
+  '<div class="row"><button class="btn pri" data-a="examfinish">'+(examArm?'Click again to submit the exam':'Finish and submit the exam')+'</button><span class="small muted">Cases you did not finish are scored on the work completed so far.</span></div>';
+ }
+ if(E&&E.status==='done'){
+  const r=E.result;
+  return '<div class="pgh"><div><h2>Final exam result</h2><p>'+esc(r.name)+' · '+r.date+(r.auto?' · submitted automatically when time ran out':'')+'</p></div></div>'+
+  '<div class="card" style="text-align:center;padding:28px"><div style="font-size:72px;font-weight:600;line-height:1;color:'+(r.pass?'var(--good)':'var(--bad)')+'">'+r.grade+'</div><div style="font-size:22px;margin-top:6px">'+r.pct+'%</div><div class="muted small" style="margin-top:4px">Time used '+fmtClock(r.used)+' of '+EXAM_MIN+':00</div><div class="row" style="justify-content:center;margin-top:14px">'+(r.pass?'<a class="btn pri" href="#cert-'+r.id+'">View my certificate</a>':'<span class="pill bad">Below 70%: no certificate. Review the cases and try again.</span>')+'<button class="btn" data-a="examnew">Take another exam</button></div></div>'+
+  '<div class="card scroll"><h3>Case scores</h3><table class="t" style="margin-top:8px"><thead><tr><th>#</th><th>Case</th><th>Level</th><th class="r">Score</th></tr></thead><tbody>'+r.cases.map(x=>'<tr><td>'+x.id+'</td><td>'+esc(x.title)+(x.done?'':' '+pill('Not finished','warn'))+'</td><td>'+x.level+'</td><td class="r mono">'+x.total+' / 100</td></tr>').join('')+'</tbody></table></div>'+histTable();
+ }
+ return '<div class="pgh"><div><h2>Final exam</h2><p>A timed assessment for the end of the course.</p></div></div>'+
+ mission('الامتحان النهائي: 60 دقيقة و4 حالات عشوائية (واحدة سهلة وواحدة متوسطة وواحدة صعبة وواحدة عشوائية). مفيش hints ولا payer-rule alerts. الدرجة النهائية متوسط الحالات الأربعة. لازم تجيب 70% عشان تاخد الشهادة.')+
+ '<div class="card"><h3>Rules</h3><ul style="margin:8px 0 0;padding-left:20px"><li>60 minutes. The exam is submitted automatically when time ends.</li><li>Four random cases from the full case list.</li><li>No hints and no payer-rule alerts. Practice cases and Quick drills are locked while the exam runs.</li><li>Grade: A 90% and up, B 80 to 89%, C 70 to 79%, F below 70%.</li><li>A, B or C earns a printable certificate.</li></ul>'+
+ '<div class="row" style="margin-top:14px"><label style="flex:1;min-width:220px">Name on the certificate<input id="f-exname" value="'+esc(S.name)+'" placeholder="Type your full name"></label><button class="btn pri" data-a="examstart">Start the exam</button></div></div>'+histTable();
+}
+function vCert(id){
+ const r=id?S.exams.find(x=>x.id===id):[...S.exams].reverse().find(x=>x.pass);
+ if(!r)return '<div class="card">No certificate found. <a href="#exam">Go to the exam</a></div>';
+ if(!r.pass)return '<div class="card">A certificate is issued for grade C or better. <a href="#exam">Back to the exam</a></div>';
+ return '<div class="noprint row" style="margin-bottom:12px"><a class="btn" href="#exam">← Back</a><button class="btn pri" data-a="print">Print or save as PDF</button></div>'+
+ '<div class="cert"><img class="logo big" src="logo.jpg" alt="Ibn Sina Academy logo"><div class="cert-k">Ibn Sina Academy</div><h1>Certificate of Achievement</h1><p>This certifies that</p><div class="cert-n">'+esc(r.name)+'</div><p>has completed the final assessment of the<br><b>Medical Billing Lab</b></p><div class="cert-g"><span>'+r.grade+'</span><small>Grade</small></div><p>Score '+r.pct+'% · '+r.date+'</p><div class="cert-f">Certificate ID <b class="mono">'+r.id+'</b><br>Issued by Ibn Sina Academy for training purposes. This is an academy certificate, not a professional credential.</div></div>';
+}
+
 /* ===== Events ===== */
 function act(a,t){
  const c=cur?cs(cur):null,C=cur?caseOf(cur):null;
@@ -850,9 +1170,18 @@ function act(a,t){
   case 'post':doPost(+t.dataset.n);break;
   case 'applyact':applyActions(+t.dataset.n);break;
   case 'mkcorr':makeCorrected(+t.dataset.n);break;
+  case 'secsub':doSecSubmit();break;
+  case 'secera':receiveSecondary(C,c);save();render();toast('Secondary payer response received');break;
+  case 'secpost':doSecPost();break;
+  case 'apcheck':doAppealCheck(+t.dataset.n);break;
+  case 'aptpl':{const ta=$('#ap-text'),sub=c.subs.find(x=>x.n===+ta.dataset.n);sub.appeal=sub.appeal||{text:'',score:0,pass:false};if(ta.value.trim()&&!confirm('Replace your text with the outline?'))break;sub.appeal.text=appealTemplate();save();render();break}
+  case 'examstart':{const nm=($('#f-exname').value||'').trim();if(nm.length<3){toast('Type your full name first');break}S.name=nm;S.exam=newExam(nm);examArm=false;save();render();toast('Exam started. Good luck');break}
+  case 'examfinish':if(!examArm){examArm=true;render();setTimeout(()=>{examArm=false},5000)}else{examArm=false;examFinish(false);save();render();toast('Exam submitted')}break;
+  case 'examnew':S.exam=null;save();render();break;
+  case 'print':window.print();break;
   case 'resetcase':delete S.cases[cur];sv=null;save();render();break;
   case 'copy':{const txt=resultsText();try{navigator.clipboard.writeText(txt).then(()=>toast('Results copied'),()=>toast('Copy was blocked. Select the text manually.'))}catch(e){toast('Copy was blocked')}break}
-  case 'resetall':if(!resetArm){resetArm=true;render();setTimeout(()=>{resetArm=false},4000)}else{resetArm=false;const adv=S.adv,nm=S.name;S=fresh();S.adv=adv;S.name=nm;save();buildCases();render();toast('Progress erased')}break;
+  case 'resetall':if(!resetArm){resetArm=true;render();setTimeout(()=>{resetArm=false},4000)}else{resetArm=false;const adv=S.adv,nm=S.name,ex=S.exams;S=fresh();S.adv=adv;S.name=nm;S.exams=ex;save();buildCases();render();toast('Progress erased')}break;
   case 'reftab':refTab=t.dataset.t;render();break;
   case 'dmode':S.drills.mode=t.dataset.m;save();render();break;
   case 'dstation':S.drills.station=t.dataset.s;S.drills.showDone=false;save();render();break;
@@ -864,7 +1193,7 @@ function act(a,t){
  }
 }
 document.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(!t||(t.tagName==='INPUT'))return;act(t.dataset.a,t)});
-document.addEventListener('input',e=>{const id=e.target.id||'';if(id==='f-name'){S.name=e.target.value;save();return}if(formEdit&&/^(f-|l-)/.test(id))collect()});
+document.addEventListener('input',e=>{const id=e.target.id||'';if(id==='ap-text'){const sub=cs(cur).subs.find(x=>x.n===+e.target.dataset.n);if(sub){sub.appeal=sub.appeal||{text:'',score:0,pass:false};sub.appeal.text=e.target.value;save()}return}if(id==='f-name'){S.name=e.target.value;save();return}if(formEdit&&/^(f-|l-)/.test(id))collect()});
 document.addEventListener('change',e=>{
  const t=e.target,id=t.id||'';
  if(id==='advsel'){S.adv=t.value;save();return}
@@ -874,9 +1203,10 @@ document.addEventListener('change',e=>{
 
 /* ===== Boot ===== */
 function buildShell(){
- $('#nav').innerHTML=NAV.map(n=>'<a href="#'+n[0]+'" data-v="'+n[0]+'">'+n[1]+'</a>').join('');
+ $('#nav').innerHTML=NAV().map(n=>'<a href="#'+n[0]+'" data-v="'+n[0]+'">'+n[1]+'</a>').join('');
  $('#dl-icd').innerHTML=Object.keys(ICD).map(k=>'<option value="'+k+'">'+esc(ICD[k])+'</option>').join('');
- $('#dl-cpt').innerHTML=Object.keys(CPT).map(k=>'<option value="'+k+'">'+esc(CPT[k].d)+'</option>').join('');
+ $('#dl-cpt').innerHTML=Object.keys(CPT).filter(k=>CPT[k].t!=='dent').map(k=>'<option value="'+k+'">'+esc(CPT[k].d)+'</option>').join('');
+ $('#dl-cdt').innerHTML=Object.keys(CPT).filter(k=>CPT[k].t==='dent').map(k=>'<option value="'+k+'">'+esc(CPT[k].d)+'</option>').join('');
  $('#advsel').value=S.adv;
 }
 function start(d){
@@ -884,10 +1214,115 @@ function start(d){
  buildCases();buildShell();
  if(!location.hash)location.hash='#dashboard';
  render();
+ clearInterval(examTick);examTick=setInterval(tickExam,1000);
 }
-window.addEventListener('hashchange',()=>{sv=null;postFb='';render();window.scrollTo(0,0)});
+window.addEventListener('hashchange',()=>{sv=null;postFb='';secFb=[];secPostFb='';render();window.scrollTo(0,0)});
+
+/* ===== Accounts (Firebase email + password) ===== */
+const FBC=window.FIREBASE_CONFIG||{};
+const AUTH_ON=!!(FBC.apiKey&&FBC.projectId);
+const INSTR_MAILS=(window.INSTRUCTOR_EMAILS||[]).map(x=>String(x).toLowerCase());
+let fbAuth=null,fbDb=null,fbUser=null,cloudT=null,authTab='in',authMsg='',instrRows=null,instrErr='';
+const SDK_V='10.12.2';
+function loadScript(src){return new Promise((ok,no)=>{const e=document.createElement('script');e.src=src;e.onload=ok;e.onerror=()=>no(new Error('Could not load '+src));document.head.appendChild(e)})}
+function loadSDK(){const b='https://www.gstatic.com/firebasejs/'+SDK_V+'/firebase-';return loadScript(b+'app-compat.js').then(()=>Promise.all([loadScript(b+'auth-compat.js'),loadScript(b+'firestore-compat.js')]))}
+const AUTH_ERR={
+ 'auth/invalid-credential':'Wrong email or password.','auth/wrong-password':'Wrong email or password.','auth/user-not-found':'Wrong email or password.',
+ 'auth/email-already-in-use':'This email already has an account. Sign in instead.','auth/weak-password':'Use a password with at least 6 characters.',
+ 'auth/invalid-email':'That email address is not valid.','auth/too-many-requests':'Too many attempts. Wait a few minutes and try again.',
+ 'auth/network-request-failed':'No internet connection.','auth/operation-not-allowed':'Email and password sign-in is not turned on in Firebase yet.',
+ 'auth/unauthorized-domain':'This website address is not in the Firebase authorized domains list.','auth/missing-password':'Type your password.'
+};
+const authErr=e=>AUTH_ERR[e&&e.code]||((e&&e.message)||'Something went wrong.');
+function authScreen(){
+ const el=$('#auth');el.style.display='grid';
+ const up=authTab==='up',signup=window.ALLOW_SIGNUP!==false;
+ el.innerHTML='<form class="authbox" id="authform" novalidate><div class="brandc"><img class="logo big" src="logo.jpg" alt="Ibn Sina Academy logo"><h2>Ibn Sina Medical Billing Lab</h2><span class="muted small">'+(up?'Create your trainee account':'Sign in to continue')+'</span></div>'+
+ (signup?'<div class="seg" style="align-self:center"><button type="button" class="'+(!up?'on':'')+'" data-at="in">Sign in</button><button type="button" class="'+(up?'on':'')+'" data-at="up">Create account</button></div>':'')+
+ (up?'<label>Full name<input id="au-name" autocomplete="name" required></label>':'')+
+ '<label>Email<input id="au-email" type="email" autocomplete="email" required></label><label>Password<input id="au-pass" type="password" autocomplete="'+(up?'new-password':'current-password')+'" required></label>'+
+ (authMsg?'<div class="alert '+(authMsg.startsWith('ok:')?'good':'bad')+'" role="alert">'+esc(authMsg.replace(/^ok:/,''))+'</div>':'')+
+ '<button class="btn pri" type="submit" id="au-go">'+(up?'Create account':'Sign in')+'</button>'+(up?'':'<button class="btn" type="button" id="au-reset">Forgot my password</button>')+'</form>';
+}
+function authBusy(t){const el=$('#auth');el.innerHTML='<div class="authbox"><div class="brandc"><img class="logo big" src="logo.jpg" alt=""><span class="muted">'+esc(t)+'</span></div></div>';el.style.display='grid'}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-at]');if(t){authTab=t.dataset.at;authMsg='';authScreen()}
+ if(e.target.id==='au-reset'){const em=$('#au-email').value.trim();if(!em){authMsg='Type your email first, then press Forgot my password.';authScreen();return}
+  fbAuth.sendPasswordResetEmail(em).then(()=>{authMsg='ok:If this email has an account, a reset link was sent.';authScreen()},er=>{authMsg=authErr(er);authScreen()})}
+ if(e.target.id==='acct-out')fbAuth.signOut();
+ if(e.target.id==='acct-resend')fbUser.sendEmailVerification().then(()=>toast('Verification email sent'),er=>toast(authErr(er)));
+ if(e.target.id==='acct-ok')fbUser.reload().then(()=>fbAuth.currentUser.getIdToken(true)).then(()=>location.reload());
+});
+document.addEventListener('submit',e=>{
+ if(e.target.id!=='authform')return;e.preventDefault();
+ const em=$('#au-email').value.trim(),pw=$('#au-pass').value,up=authTab==='up',nm=up?$('#au-name').value.trim():'';
+ if(up&&nm.length<3){authMsg='Type your full name.';authScreen();return}
+ $('#au-go').disabled=true;authMsg='';
+ const p=up?fbAuth.createUserWithEmailAndPassword(em,pw).then(c=>c.user.updateProfile({displayName:nm}).then(()=>c.user.sendEmailVerification()).catch(()=>{})):fbAuth.signInWithEmailAndPassword(em,pw);
+ p.catch(er=>{authMsg=authErr(er);authScreen()});
+});
+function summaryOf(){
+ let done=0,tot=0;CASES.forEach(C=>{const c=S.cases[C.id];if(c&&c.read&&stageOf(C,c)===SUM(C)){if(!c.score)c.score=computeScore(C,c);done++;tot+=c.score.total}});
+ const ds=drillStats();
+ return {casesDone:done,casesTotal:CASES.length,avg:done?Math.round(tot/done):0,drillOk:ds.ok,drillN:ds.n,exams:S.exams.map(x=>({id:x.id,date:x.date,grade:x.grade,pct:x.pct})),bestExam:S.exams.length?Math.max(...S.exams.map(x=>x.pct)):null};
+}
+function pushCloud(){
+ if(!fbUser||!S)return Promise.resolve();
+ return fbDb.collection('users').doc(fbUser.uid).set({name:S.name||fbUser.displayName||'',email:(fbUser.email||'').toLowerCase(),updated:S.updated||Date.now(),state:JSON.stringify(S),summary:summaryOf()},{merge:true}).catch(er=>console.warn('cloud save failed',er));
+}
+window.onSaved=()=>{if(!fbUser)return;clearTimeout(cloudT);cloudT=setTimeout(pushCloud,2500)};
+window.addEventListener('pagehide',()=>{if(fbUser&&cloudT){clearTimeout(cloudT);pushCloud()}});
+function renderAcct(){
+ const el=$('#acct');if(!fbUser){el.innerHTML='';return}
+ el.innerHTML='<div><b>'+esc(fbUser.displayName||'Trainee')+'</b><br>'+esc(fbUser.email)+'</div>'+(fbUser.emailVerified?'':'<div class="alert warn" style="margin:0">Verify your email. Check your inbox.<div class="row" style="margin-top:6px"><button class="btn sm" id="acct-resend" type="button">Resend</button><button class="btn sm" id="acct-ok" type="button">I verified</button></div></div>')+'<button class="btn sm" id="acct-out" type="button">Sign out</button>';
+}
+function onUser(u){
+ if(!u){
+  fbUser=null;KEYUSER='';IS_INSTR=false;S=null;clearInterval(examTick);$('#main').innerHTML='';$('#examtimer').style.display='none';renderAcct();authTab='in';authScreen();return;
+ }
+ fbUser=u;KEYUSER=u.uid;IS_INSTR=u.emailVerified&&INSTR_MAILS.includes((u.email||'').toLowerCase());
+ authBusy('Loading your progress...');
+ const local=loadLocal();
+ fbDb.collection('users').doc(u.uid).get().then(doc=>{
+  let cloud=null;if(doc.exists){try{cloud=JSON.parse(doc.data().state)}catch(e){}}
+  let pick=local;if(cloud&&cloud.v===1&&(!local||(cloud.updated||0)>(local.updated||0)))pick=cloud;
+  if(!pick){pick=fresh();pick.name=u.displayName||''}
+  if(!pick.name)pick.name=u.displayName||'';
+  $('#auth').style.display='none';renderAcct();start(pick);save();
+ }).catch(er=>{authMsg='Could not load your progress: '+authErr(er);authScreen()});
+}
+function bootAuth(){
+ authBusy('Connecting...');
+ loadSDK().then(()=>{firebase.initializeApp(FBC);fbAuth=firebase.auth();fbDb=firebase.firestore();fbAuth.onAuthStateChanged(onUser)})
+ .catch(er=>{$('#auth').innerHTML='<div class="authbox"><div class="alert bad">Could not start sign-in: '+esc(er.message)+'</div><button class="btn" onclick="location.reload()">Try again</button></div>'});
+}
+
+/* ===== Instructor view ===== */
+function loadInstr(){
+ instrErr='';
+ fbDb.collection('users').get().then(q=>{instrRows=q.docs.map(d=>Object.assign({uid:d.id},d.data()));delete_state();render()}).catch(er=>{instrErr=authErr(er);instrRows=[];render()});
+}
+function delete_state(){instrRows.forEach(r=>{delete r.state})}
+function vInstr(){
+ if(instrRows===null){loadInstr();return '<div class="pgh"><div><h2>Instructor</h2></div></div><p class="muted">Loading trainees...</p>'}
+ const rows=[...instrRows].sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+ return '<div class="pgh"><div><h2>Instructor</h2><p>Progress of every trainee who has signed in.</p></div><div class="row"><button class="btn" data-a="instrreload">Refresh</button><button class="btn pri" data-a="instrcsv">Download CSV</button></div></div>'+
+ (instrErr?'<div class="alert bad">'+esc(instrErr)+'</div>':'')+
+ '<div class="card scroll"><table class="t"><thead><tr><th>Name</th><th>Email</th><th class="r">Cases done</th><th class="r">Avg score</th><th class="r">Drills</th><th>Final exams</th><th>Last active</th></tr></thead><tbody>'+
+ (rows.map(r=>{const s=r.summary||{};return '<tr><td>'+esc(r.name)+'</td><td>'+esc(r.email)+'</td><td class="r">'+(s.casesDone||0)+' / '+(s.casesTotal||CASES.length)+'</td><td class="r">'+(s.casesDone?s.avg:'-')+'</td><td class="r">'+(s.drillN?s.drillOk+' / '+s.drillN:'-')+'</td><td>'+((s.exams||[]).map(x=>pill(x.grade+' '+x.pct+'%',x.grade==='F'?'bad':'good')+' <span class="mono small">'+x.id+'</span>').join('<br>')||'-')+'</td><td class="mono small">'+(r.updated?new Date(r.updated).toISOString().slice(0,16).replace('T',' '):'-')+'</td></tr>'}).join('')||'<tr><td colspan="7" class="muted">No trainees yet.</td></tr>')+'</tbody></table></div>';
+}
+function instrCsv(){
+ const q=x=>'"'+String(x==null?'':x).replace(/"/g,'""')+'"';
+ const lines=[['Name','Email','Cases done','Avg score','Drills correct','Drills answered','Exams','Last active']];
+ instrRows.forEach(r=>{const s=r.summary||{};lines.push([r.name,r.email,s.casesDone||0,s.avg||0,s.drillOk||0,s.drillN||0,(s.exams||[]).map(x=>x.grade+' '+x.pct+'% '+x.id).join('; '),r.updated?new Date(r.updated).toISOString():''])});
+ const blob=new Blob([lines.map(l=>l.map(q).join(',')).join('\n')],{type:'text/csv'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='billing-lab-trainees.csv';document.body.appendChild(a);a.click();a.remove();
+}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(!t)return;if(t.dataset.a==='instrcsv')instrCsv();if(t.dataset.a==='instrreload'){instrRows=null;render()}});
+
+/* ===== Boot ===== */
 const hot=window.claude&&window.claude.hot;
 if(hot&&hot.snapshot)hot.snapshot(()=>S);
-if(hot&&hot.ready)hot.ready(d=>start(d));else start({});
+if(AUTH_ON)bootAuth();
+else if(hot&&hot.ready)hot.ready(d=>start(d));else start({});
 </script>
 </body></html>
